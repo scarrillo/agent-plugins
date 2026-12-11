@@ -286,14 +286,19 @@ run_member() {
       # at AGY_EFFORT. If agy cannot list its models, try the first family anyway
       # (agy then reports the real problem); if it lists them and none match, do
       # not launch.
-      local order mrc avail
+      local order mrc avail disc_to rem=$TIMEOUT
       agy_model=$AGY_MODEL; agy_how="pinned"
       if [ "$AGY_MODEL" = auto ]; then
         agy_model=""; agy_how="agy default"
         order=$(printf '%s' "$AGY_MODEL_ORDER" | tr ',' ' ')
         if [ -n "$order" ]; then
-          avail=$(TIMEOUT=60 with_timeout agy models < /dev/null 2>> "$LF"); mrc=$?
+          disc_to=$TIMEOUT; [ "$disc_to" -gt 60 ] && disc_to=60
+          avail=$(TIMEOUT=$disc_to with_timeout agy models < /dev/null 2>> "$LF"); mrc=$?
+          rem=$((TIMEOUT - ($(date +%s) - start)))
           if [ "$mrc" -eq 143 ]; then agy_go=143
+          elif [ "$rem" -le 0 ] || { [ "$mrc" -eq 142 ] && [ "$disc_to" -eq "$TIMEOUT" ]; }; then
+            agy_go=142
+            echo "review-fanout.sh: agy models timed out; member timeout (${TIMEOUT}s) exhausted" >> "$LF"
           elif [ "$mrc" -eq 0 ] && [ -n "$avail" ]; then
             # shellcheck disable=SC2086  # order is validated: families, commas, spaces
             if agy_model=$(printf '%s\n' "$avail" | agy_pick "$AGY_EFFORT" $order); then
@@ -319,7 +324,7 @@ run_member() {
       local agy_deny
       if [ "$agy_go" -ne 0 ]; then (exit "$agy_go")
       elif agy_deny=$(agy_deny_settings 2>> "$LF") && [ -n "$agy_deny" ]; then
-        with_timeout agy -p="$(cat "$PF")" --mode plan --output-format json ${agm[@]+"${agm[@]}"} \
+        TIMEOUT=$rem with_timeout agy -p="$(cat "$PF")" --mode plan --output-format json ${agm[@]+"${agm[@]}"} \
           --settings "$agy_deny" --add-dir "$SESSION" < /dev/null > "$LF.json" 2>> "$LF"
       else
         echo "review-fanout.sh: could not build the antigravity deny settings; not launching" >> "$LF"; false
