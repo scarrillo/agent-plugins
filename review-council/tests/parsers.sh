@@ -50,4 +50,36 @@ setchk() {  # label expect(ok|bad) value
 }
 setchk "order accepts families"       ok  "gemini-4-neon, gemini-3.8-flash"
 setchk "order rejects effort suffix"  bad "gemini-4-neon-high, gemini-3.8-flash"
+# review-fanout.sh: non-empty focus.md forces CODEX_NATIVE=0 so focus is not dropped.
+BIN="$TMP/bin"; mkdir -p "$BIN"
+cat > "$BIN/codex" <<'EOF'
+#!/usr/bin/env bash
+echo "model: stub-codex" >&2
+if [ "${1:-}" = review ]; then
+  echo "PATH=native $*"
+elif [ "${1:-}" = exec ]; then
+  out=""
+  while [ $# -gt 0 ]; do
+    if [ "$1" = "-o" ]; then out=$2; shift 2; else shift; fi
+  done
+  printf 'PATH=packet stdin=%s\n' "$(cat)" > "$out"
+fi
+EOF
+chmod +x "$BIN/codex"
+fanout_codex() {  # label focus-content expected-prefix
+  local label=$1 focus=$2 want=$3 sess="$TMP/sess-$RANDOM" got
+  (umask 077 && mkdir -p "$sess/prompts")
+  printf 'MODE=uncommitted\nCODEX_NATIVE=1\n' > "$sess/target.env"
+  printf 'FOCUS_MARKER' > "$sess/prompts/codex.md"
+  [ -n "$focus" ] && printf '%s\n' "$focus" > "$sess/focus.md"
+  PATH="$BIN:$PATH" REVIEW_COUNCIL_HOME_FILE="$TMP/empty.env" \
+    bash "$HERE/../scripts/review-fanout.sh" "$sess" codex >/dev/null 2>&1
+  got=$(cat "$sess/replies/codex.md" 2>/dev/null)
+  case $got in
+    "$want"*) echo "ok    $label" ;;
+    *) echo "FAIL  $label: got '$got' want prefix '$want'"; fails=$((fails + 1)) ;;
+  esac
+}
+fanout_codex "codex native without focus.md" ""                    "PATH=native review --uncommitted"
+fanout_codex "codex packet when focus.md set" "check race safety"  "PATH=packet stdin=FOCUS_MARKER"
 [ "$fails" = 0 ] && echo "all parser checks passed" || { echo "$fails parser check(s) failed"; exit 1; }

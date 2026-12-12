@@ -152,7 +152,9 @@ pr-review-cycle/
 ├── rules/
 │   ├── default-review-rules.md
 │   └── example-review-cycle-rules.md
-└── scripts/
+├── scripts/
+│   └── pr-watch.sh
+└── tests/
     └── pr-watch.sh
 ```
 

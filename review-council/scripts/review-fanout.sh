@@ -35,6 +35,10 @@ read_key() { sed -n "s/^$1=//p" "$SESSION/target.env" | head -1; }
 MODE=$(read_key MODE); MODE=${MODE:-uncommitted}
 BASE_REF=$(read_key BASE_REF)
 CODEX_NATIVE=$(read_key CODEX_NATIVE); CODEX_NATIVE=${CODEX_NATIVE:-0}
+# Native `codex review --uncommitted/--base` rejects a prompt argument and
+# ignores prompts/codex.md; fall back to packet mode when focus.md is present
+# so the user's focus text is never silently dropped.
+[ -s "$SESSION/focus.md" ] && CODEX_NATIVE=0
 case $BASE_REF in *[\$\`\;\|\&\<\>\(\)]*|-*) echo "review-fanout.sh: refusing suspicious BASE_REF: $BASE_REF" >&2; exit 2 ;; esac
 # Settings: env var → repo .council/review-council.env → ~/.council/review-council.env → default.
 SETTINGS="$(dirname "$0")/settings.sh"
@@ -209,7 +213,7 @@ run_member() {
   export WRAPPER_PIDFILE="$SESSION/logs/$m.pid"
   if [ ! -f "$PF" ]; then
     echo "review-fanout.sh: no prompt for $m at $PF" > "$LF"
-    printf '%s\tno prompt\t0s\t%s\n' "$m" "$RF" >> "$SESSION/status.md"
+    printf '%s\tno prompt\t0s\tunknown\t%s\n' "$m" "$RF" >> "$SESSION/status.md"
     return
   fi
   case $m in
