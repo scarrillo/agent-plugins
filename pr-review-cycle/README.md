@@ -4,7 +4,8 @@ A cross-agent skill built to the [agentskills.io](https://agentskills.io)
 spec: drive the full GitHub PR review → resolve → watch loop. It
 preflights context, summarizes changes, surfaces review conversations,
 prioritizes open feedback, commits and replies to resolve threads, then
-watches for new reviewer activity and offers to run the cycle again.
+watches for new reviewer activity and automatically summarizes incoming
+feedback for your decision.
 
 ## Install
 
@@ -87,16 +88,19 @@ operations contract.
   bot) may land in any of them. The watcher sums all three.
 - **Detector, not fetcher.** The watcher only counts events and
   reports *that* something changed (a delta count plus who acted) —
-  it never pulls diffs or comment bodies. On a change it pings the
-  agent, which asks the user and only then re-runs Step 1 to fetch
-  and analyze the actual content. This is why the poll can stay a
-  cheap 120s count loop instead of re-pulling the PR every cycle.
+  it never pulls diffs or comment bodies during polling. On a change
+  it wakes the agent, which immediately runs Steps 1–3 (read-only) to
+  fetch, verify, and summarize the new feedback before asking how to
+  act in Step 5. This is why the poll can stay a cheap 120s count
+  loop instead of re-pulling the PR every cycle.
 - **120s poll, selective emit.** Bots file 1–5 min after a push; the
   watcher polls every 120s and emits only when the cumulative count
   changes, so silence is meaningful.
-- **Notify-only.** Each emit surfaces activity and asks; the skill
-  never auto-acts, since replies/commits/pushes need per-occurrence
-  approval.
+- **Read-only auto-triage, gated actions.** Each emit automatically
+  fetches and summarizes incoming feedback so you wake up directly to
+  the verified summary and Step 5 menu (no extra "want me to
+  re-review?" round-trip), while never editing, committing, pushing,
+  replying, or resolving without your approval.
 
 ## Customizing `pr-review-cycle`
 

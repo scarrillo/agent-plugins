@@ -425,7 +425,7 @@ host has neither line streaming nor background-completion wakeups
 | Host agent | Wakeup primitive | Notes |
 | --- | --- | --- |
 | Claude Code | `Monitor` tool, `persistent: true`, `timeout_ms: 3600000` (`start` **without** `--exit-on-change`) | Each stdout line becomes a real-time notification while the watcher stays alive across multiple emits. Stop with `pr-watch.sh stop` (preferred), or `TaskStop` as a last resort. **Do not** use `Bash` with `run_in_background: true` (completion-only) when `Monitor` is available. |
-| Antigravity | `run_command` background task (`WaitMsBeforeAsync: 4000`, `IsDaemon: false`) with `start --exit-on-change` | `run_command` wakes the agent on process exit rather than per stdout line. `--exit-on-change` keeps polling in bash (baseline prints within the initial wait window) and exits `0` right after emitting the first delta line, delivering a real-time wakeup. Because the process has exited when that wakeup arrives, re-arm `start --exit-on-change` immediately if the user declines an immediate re-review ("not yet / keep watching"). |
+| Antigravity | `run_command` background task (`WaitMsBeforeAsync: 4000`, `IsDaemon: false`) with `start --exit-on-change` | `run_command` wakes the agent on process exit rather than per stdout line. `--exit-on-change` keeps polling in bash (baseline prints within the initial wait window) and exits `0` right after emitting the first delta line, waking the agent to auto-run Steps 1–3 and present Step 5 (where picking **Monitor** or **Both** re-arms the watch). |
 | Codex | Capture-only fallback (see below, `start` **without** `--exit-on-change`) | Neither line streaming nor cross-turn completion wakeups. Use the persistent `nohup … > log &` form (never `--exit-on-change`, which would stop recording after the first event); read the log when the user asks "anything new?" **Do not** run a blocking foreground `start` — it stalls the turn for the full budget. |
 
 Other hosts: use persistent `start` if the host streams stdout lines
@@ -494,12 +494,14 @@ that just armed the watcher.
 A real external change since the previous emit (or since arm if
 there was no baseline). When this surfaces:
 
-1. Tell the user briefly (who reviewed, how many new threads).
-2. **Ask** — don't auto-run: *"Want me to re-review PR #<n>?"*
-3. If yes, re-enter Step 1 of this skill.
-4. If no and the watcher ran with `--exit-on-change` (so it exited
-   on this emit), ask whether to re-arm the watcher or hold; re-arm
-   immediately if they want continued watching.
+1. Note the incoming activity briefly (who acted, delta count) and
+   **automatically re-enter Step 1** — fetch, verify, and summarize
+   the updated PR state (Steps 1–3, strictly read-only), then present
+   the Step 5 action menu (`Address` / `Monitor` / `Both` / `Hold`).
+2. Do **not** pause to ask *"Want me to re-review PR #<n>?"* first —
+   the user already armed the watch to surface incoming feedback, and
+   Steps 1–3 take no mutating actions; Step 5 remains the approval
+   gate before any edit, commit, push, reply, or thread resolution.
 
 ### After completing a re-review cycle
 
