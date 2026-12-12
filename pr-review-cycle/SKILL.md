@@ -393,7 +393,7 @@ the fifth `start` argument (e.g. `... start scarrillo HeartCast 39
 The script is the **only authority** on watcher state. Operate on
 a watch exclusively through three subcommands:
 
-- `start <owner> <repo> <pr> [budget-seconds]` — arm a watch.
+- `start [--exit-on-change] <owner> <repo> <pr> [budget-seconds]` — arm a watch (`--exit-on-change` exits `0` right after the first delta emit, for completion-wakeup hosts; omit it on line-streaming or passive-log hosts).
 - `stop  <owner> <repo> <pr>` — terminate a running watch.
 - `check <owner> <repo> <pr>` — query state (used by Step 0;
   also performs stale-watch cleanup on merged/closed PRs).
@@ -417,22 +417,26 @@ is broken — file an issue rather than working around it.
 #### Standard invocation per host agent
 
 The script must run beyond the current turn, **and the agent must
-receive each emitted stdout line as a real-time notification.** A
-completion-only mechanism defeats the watcher. Pick the primitive
-that streams; don't hand-roll a `nohup`/`&` wrapper unless the host
-has nothing better (see "Capture-only fallback").
+be woken up in real time when activity changes.** Pick the primitive
+your host offers; don't hand-roll a `nohup`/`&` wrapper unless the
+host has neither line streaming nor background-completion wakeups
+(see "Capture-only fallback").
 
-| Host agent | Streaming primitive | Notes |
+| Host agent | Wakeup primitive | Notes |
 | --- | --- | --- |
-| Claude Code | `Monitor` tool, `persistent: true`, `timeout_ms: 3600000` | Each stdout line becomes a real-time notification. Stop with `pr-watch.sh stop` (preferred), or `TaskStop` as a last resort. **Do not** use `Bash` with `run_in_background: true` — it notifies only on completion, not per emit. |
-| Codex | Capture-only fallback (see below) | No per-emit streaming primitive. Use the `nohup … > log &` form; the watcher survives across turns as a child of the Codex session. Read the log when the user asks "anything new?" **Do not** run a blocking foreground `start` — it stalls the turn for the full budget. |
+| Claude Code | `Monitor` tool, `persistent: true`, `timeout_ms: 3600000` (`start` **without** `--exit-on-change`) | Each stdout line becomes a real-time notification while the watcher stays alive across multiple emits. Stop with `pr-watch.sh stop` (preferred), or `TaskStop` as a last resort. **Do not** use `Bash` with `run_in_background: true` (completion-only) when `Monitor` is available. |
+| Antigravity | `run_command` background task (`WaitMsBeforeAsync: 4000`, `IsDaemon: false`) with `start --exit-on-change` | `run_command` wakes the agent on process exit rather than per stdout line. `--exit-on-change` keeps polling in bash (baseline prints within the initial wait window) and exits `0` right after emitting the first delta line, delivering a real-time wakeup. Because the process has exited when that wakeup arrives, re-arm `start --exit-on-change` immediately if the user declines an immediate re-review ("not yet / keep watching"). |
+| Codex | Capture-only fallback (see below, `start` **without** `--exit-on-change`) | Neither line streaming nor cross-turn completion wakeups. Use the persistent `nohup … > log &` form (never `--exit-on-change`, which would stop recording after the first event); read the log when the user asks "anything new?" **Do not** run a blocking foreground `start` — it stalls the turn for the full budget. |
 
-Other hosts: same requirement (real-time stdout streaming); use the
-capture-only fallback if the host can't meet it.
+Other hosts: use persistent `start` if the host streams stdout lines
+in real time, `start --exit-on-change` if the host wakes the agent
+when a background command exits, or the capture-only fallback if it
+offers neither.
 
-#### Capture-only fallback (no streaming primitive available)
+#### Capture-only fallback (no streaming or completion wakeup available)
 
-Only when the host genuinely lacks a real-time-stdout primitive:
+Only when the host lacks both real-time stdout streaming and
+background-task completion wakeups:
 
 ```
 nohup bash <abs-path>/scripts/pr-watch.sh start <owner> <repo> <pr> [budget-seconds] \
@@ -440,10 +444,8 @@ nohup bash <abs-path>/scripts/pr-watch.sh start <owner> <repo> <pr> [budget-seco
 ```
 
 Read the log file when the user asks "anything new?" This preserves
-the operations contract but is **strictly worse** than streaming —
-emit lines no longer reach the agent in real time. The same applies
-to any completion-only mechanism (e.g. Claude Code's `Bash` with
-`run_in_background: true`); treat those as capture-only too.
+the operations contract but is **strictly worse** than active wakeups
+— emit lines no longer reach the agent automatically.
 
 #### Stopping manually
 
@@ -495,6 +497,9 @@ there was no baseline). When this surfaces:
 1. Tell the user briefly (who reviewed, how many new threads).
 2. **Ask** — don't auto-run: *"Want me to re-review PR #<n>?"*
 3. If yes, re-enter Step 1 of this skill.
+4. If no and the watcher ran with `--exit-on-change` (so it exited
+   on this emit), ask whether to re-arm the watcher or hold; re-arm
+   immediately if they want continued watching.
 
 ### After completing a re-review cycle
 

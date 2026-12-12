@@ -3,7 +3,7 @@
 #
 # Usage:
 #   pr-watch.sh check <owner> <repo> <pr-number>
-#   pr-watch.sh start <owner> <repo> <pr-number> [budget-seconds]
+#   pr-watch.sh start [--exit-on-change] <owner> <repo> <pr-number> [budget-seconds]
 #   pr-watch.sh stop  <owner> <repo> <pr-number>
 #
 # `check` queries the PR state and stops any stale watch if the PR is
@@ -17,7 +17,13 @@
 #
 # `start` polls the PR every 120s until the budget elapses, the PR
 # merges/closes, or a previous instance for the same PR is killed by
-# this fresh `start` (self-deduplicating via lockfile).
+# this fresh `start` (self-deduplicating via lockfile). With
+# `--exit-on-change` (accepted before `<owner>` or after `<pr-number>` /
+# `[budget-seconds]`), `start` exits 0 right after emitting the first
+# delta ("<N> new event(s)") line so completion-only background runners
+# receive a real-time wakeup; without it (default), `start` stays alive
+# across multiple emits for line-streaming hosts (Claude Code `Monitor`)
+# and passive log capture (Codex).
 #
 # Emit shapes (one line per emit, only when activity changes):
 #   PR#<pr> baseline: <N> existing event(s) at arm time — ...
@@ -52,6 +58,12 @@ done
 
 action=${1:?usage: pr-watch.sh <check|start|stop> <owner> <repo> <pr-number> [...]}
 shift
+
+exit_on_change=0
+if [ "$action" = "start" ] && [ "${1:-}" = "--exit-on-change" ]; then
+  exit_on_change=1
+  shift
+fi
 
 owner=${1:?owner}
 repo=${2:?repo}
@@ -105,7 +117,7 @@ is_our_watcher() {
   _pid=${1:-}
   [ -n "$_pid" ] || return 1
   ps -ww -p "$_pid" -o command= 2>/dev/null \
-    | grep -Eq "pr-watch\.sh start $owner $repo $pr( |$)"
+    | grep -Eq "pr-watch\.sh start (--exit-on-change )?$owner $repo $pr( |$)"
 }
 
 pid_alive() {
@@ -162,12 +174,31 @@ case "$action" in
     ;;
 
   start)
-    budget=${4-3600}
+    shift 3
+    budget=3600
+    budget_set=0
+    for arg in "$@"; do
+      case "$arg" in
+        --exit-on-change) exit_on_change=1 ;;
+        --*)
+          echo "pr-watch.sh: unknown option '$arg'" >&2
+          exit 2 ;;
+        *)
+          if [ "$budget_set" -eq 1 ]; then
+            echo "pr-watch.sh: unexpected argument '$arg'" >&2
+            exit 2
+          fi
+          budget=$arg
+          budget_set=1 ;;
+      esac
+    done
     case "$budget" in
       ''|*[!0-9]*|0*)
         echo "pr-watch.sh: invalid budget '$budget' (expected positive integer seconds, no leading zeros)" >&2
         exit 2 ;;
     esac
+    interval=${PR_WATCH_INTERVAL:-120}
+    case "$interval" in ''|*[!0-9]*|0*) interval=120 ;; esac
 
     # Self-deduplicate: at most one watcher per PR. If a previous
     # instance is still running for this same (owner, repo, pr), kill
@@ -300,6 +331,9 @@ case "$action" in
           latest=$(combine_recent "$rev_recent_csv" "$reviews_recent_csv" "$iss_recent_csv")
           echo "PR#$pr: $new new event(s) — reviews=$reviews rev_comments=$rev_comments iss_comments=$iss_comments — recent: $latest"
           prev_total=$total
+          if [ "$exit_on_change" -eq 1 ]; then
+            exit 0
+          fi
         fi
       fi
 
@@ -308,7 +342,7 @@ case "$action" in
       # runs the TERM trap. A bare `sleep 120` would defer that trap
       # until the full interval elapsed — up to two minutes of latency
       # before the watcher actually stops.
-      sleep 120 & wait $!
+      sleep "$interval" & wait $!
     done
 
     echo "PR#$pr ${budget}s watch elapsed without merge — stopping (re-arm to continue)"

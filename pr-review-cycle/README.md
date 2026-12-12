@@ -57,26 +57,27 @@ table](https://github.com/vercel-labs/skills#compatibility) that
 supports basic skills.
 
 Step 5 (the background PR watch) needs the host agent to run a
-backgrounded bash process **and surface each stdout line to the
-agent as a real-time notification** (not just write it to a log
-file the agent reads later — that defeats the "ping me on new
-activity" UX the script is designed for). Per-agent streaming
-primitives:
+backgrounded bash process **and wake the agent in real time when
+activity changes** (not just write to a log file the agent reads
+later — that defeats the "ping me on new activity" UX the script is
+designed for). Per-agent wakeup primitives:
 
-| Host agent | Streaming primitive |
+| Host agent | Wakeup primitive |
 | --- | --- |
-| Claude Code | `Monitor` tool (`persistent: true`, `timeout_ms: 3600000`) |
-| Codex | None per-emit — use the capture-only fallback below |
-| Cursor / Windsurf / OpenCode / others | TBD — verify per agent |
+| Claude Code | `Monitor` tool (`persistent: true`, `timeout_ms: 3600000`, persistent `start`) |
+| Antigravity | `run_command` background task (`WaitMsBeforeAsync: 4000`, `start --exit-on-change`) |
+| Codex | None — use the persistent capture-only `nohup` fallback below |
+| Cursor / Windsurf / OpenCode / others | Persistent `start` if line-streaming, `start --exit-on-change` if completion-wakeup, else capture-only |
 
-Hosts that lack a real-time-stdout primitive can fall back to
-`nohup … > /tmp/pr-watch-….log 2>&1 &` plus log tailing on
-demand. That preserves the operations contract but degrades the
-UX to passive recording — the agent has to explicitly check the
-log when the user asks "anything new?" The same downgrade
-applies to mechanisms that notify on task completion rather than
-per-emit (e.g. Claude Code's `Bash` with `run_in_background:
-true`). See SKILL.md's "Arming the watch" section for the full
+Hosts that wake the agent when a background command finishes (rather
+than per stdout line), such as Antigravity, pass `--exit-on-change`
+to `pr-watch.sh start` so the watcher exits `0` immediately after
+emitting the first delta line (and Step 5 re-arms a fresh watch
+after the cycle). Hosts that lack both line-streaming and completion
+wakeups can fall back to persistent
+`nohup … > /tmp/pr-watch-….log 2>&1 &` plus log tailing on demand,
+which preserves the operations contract at the cost of passive
+recording. See SKILL.md's "Arming the watch" section for the full
 operations contract.
 
 ## Design notes
