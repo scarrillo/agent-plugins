@@ -108,6 +108,11 @@ is_our_watcher() {
     | grep -Eq "pr-watch\.sh start $owner $repo $pr( |$)"
 }
 
+pid_alive() {
+  case "${1:-}" in ''|*[!0-9]*|0*) return 1 ;; esac
+  kill -0 "$1" 2>/dev/null
+}
+
 case "$action" in
   check)
     state=$(gh pr view "$pr" --repo "$owner/$repo" --json state --jq '.state' 2>/dev/null) || state=""
@@ -120,10 +125,14 @@ case "$action" in
 
     if [ "$state" = "UNKNOWN" ]; then
       # Transient gh failure: preserve any live watcher (matches `start`, which
-      # only stops on a confirmed non-OPEN state). Dead lockfiles are cleaned up.
+      # only stops on a confirmed non-OPEN state). If `ps` is blocked (e.g. a
+      # sandboxed runner) while the PID is still alive, keep the lockfile rather
+      # than orphaning a live watcher; only remove it when the PID is dead or
+      # `ps` succeeded and showed a different process owns that PID.
       if [ -f "$lockfile" ]; then
         pid=$(cat "$lockfile" 2>/dev/null)
-        if is_our_watcher "$pid"; then
+        if is_our_watcher "$pid" \
+           || { pid_alive "$pid" && [ -z "$(ps -ww -p "$pid" -o command= 2>/dev/null)" ]; }; then
           echo "PR#$pr state=UNKNOWN, active watch preserved (pid=$pid)"
         else
           rm -f "$lockfile"

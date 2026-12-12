@@ -66,20 +66,26 @@ elif [ "${1:-}" = exec ]; then
 fi
 EOF
 chmod +x "$BIN/codex"
-fanout_codex() {  # label focus-content expected-prefix
-  local label=$1 focus=$2 want=$3 sess="$TMP/sess-$RANDOM" got
+fanout_codex() {  # label focus-content expected-prefix [expected-log-substring]
+  local label=$1 focus=$2 want=$3 want_log=${4:-} sess="$TMP/sess-$RANDOM" got log
   (umask 077 && mkdir -p "$sess/prompts")
   printf 'MODE=uncommitted\nCODEX_NATIVE=1\n' > "$sess/target.env"
   printf 'FOCUS_MARKER' > "$sess/prompts/codex.md"
   [ -n "$focus" ] && printf '%s\n' "$focus" > "$sess/focus.md"
-  PATH="$BIN:$PATH" REVIEW_COUNCIL_HOME_FILE="$TMP/empty.env" \
+  PATH="$BIN:$PATH" REVIEW_COUNCIL_HOME_FILE="$TMP/empty.env" CODEX_MODEL="" REVIEW_TIMEOUT=60 \
     bash "$HERE/../scripts/review-fanout.sh" "$sess" codex >/dev/null 2>&1
   got=$(cat "$sess/replies/codex.md" 2>/dev/null)
+  log=$(cat "$sess/logs/codex.log" 2>/dev/null)
   case $got in
-    "$want"*) echo "ok    $label" ;;
+    "$want"*)
+      if [ -n "$want_log" ] && ! printf '%s\n' "$log" | grep -qF -- "$want_log"; then
+        echo "FAIL  $label: missing '$want_log' in log '$log'"; fails=$((fails + 1))
+      else
+        echo "ok    $label"
+      fi ;;
     *) echo "FAIL  $label: got '$got' want prefix '$want'"; fails=$((fails + 1)) ;;
   esac
 }
-fanout_codex "codex native without focus.md" ""                    "PATH=native review --uncommitted"
-fanout_codex "codex packet when focus.md set" "check race safety"  "PATH=packet stdin=FOCUS_MARKER"
+CODEX_MODEL=ambient-model fanout_codex "codex native without focus.md" ""                   "PATH=native review --uncommitted"
+CODEX_MODEL=ambient-model fanout_codex "codex packet when focus.md set" "check race safety" "PATH=packet stdin=FOCUS_MARKER" "CODEX_NATIVE=1 overridden to 0"
 [ "$fails" = 0 ] && echo "all parser checks passed" || { echo "$fails parser check(s) failed"; exit 1; }
