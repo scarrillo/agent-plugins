@@ -162,7 +162,7 @@ case "$action" in
     ;;
 
   start)
-    budget=${4:-3600}
+    budget=${4-3600}
     case "$budget" in
       ''|*[!0-9]*|0*)
         echo "pr-watch.sh: invalid budget '$budget' (expected positive integer seconds, no leading zeros)" >&2

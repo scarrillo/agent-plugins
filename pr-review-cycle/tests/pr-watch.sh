@@ -79,7 +79,7 @@ export GH_STUB_POLL_MARKER=""
 echo "OPEN" > "$GH_STUB_STATE_FILE"
 
 # 1. Invalid budgets fail fast with exit 2.
-for bad in 0 060 30m -5 foo; do
+for bad in "" 0 060 30m -5 foo; do
   PATH="$BIN:$PATH" bash "$WATCH" start "$OWNER" "$REPO" "$PR" "$bad" >/dev/null 2>&1
   rc=$?
   if [ "$rc" = 2 ]; then ok "rejects invalid budget '$bad'"
