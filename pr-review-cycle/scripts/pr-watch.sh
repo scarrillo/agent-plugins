@@ -31,6 +31,7 @@
 #       only when the PR already has activity at arm time
 #   PR#<pr>: <N> new event(s) — ...
 #       from each subsequent poll when the cumulative count grows
+#       (terminal when `--exit-on-change` is set)
 #   PR#<pr> MERGED — watch stopping        (terminal)
 #   PR#<pr> CLOSED — watch stopping        (terminal)
 #   PR#<pr> <budget>s watch elapsed without merge — stopping (re-arm to continue)

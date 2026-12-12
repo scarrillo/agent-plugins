@@ -360,15 +360,23 @@ unresolved-thread check:
 - If no unresolved threads exist, say:
   "Watcher is armed; no existing unresolved threads found."
 
-**Verification re-fetch (Address or Both paths only):** Right
-after arming the watcher post-Step-4, re-enter Step 1 once. A
-reviewer's reaction to your push can arrive between Step 4
-completing and the watcher's pre-loop baseline fetch — this
-re-entry catches anything in that race window. If Step 2 sees
-new threads compared to its previous iteration, run through Step
-3 again. Otherwise the cycle is complete and ongoing
-notifications come from the running watcher. The Monitor path
-doesn't need this — no push happened, no race window exists.
+**Verification re-fetch (Address, Both, and `--exit-on-change`
+Monitor re-arms):** Right after arming the watcher post-Step-4 —
+or after arming on **Monitor** following an `--exit-on-change`
+exit (where the watcher was off while Steps 1–3 ran and Step 5
+awaited input) — re-enter Step 1 once to reconcile all three
+comment streams (`pulls/.../comments`, `pulls/.../reviews`, and
+`issues/.../comments`). Activity can land between Step 4 (or the
+prior Step 1 fetch on a one-shot watch) and the new watcher's
+pre-loop baseline fetch; without this re-entry, reviews or
+top-level issue comments in that gap get silently absorbed into
+the new watch's `baseline` (which GraphQL `reviewThreads` alone
+cannot detect). If Step 1/Step 2 sees any new review, inline
+thread, or issue comment compared to what was just summarized, run
+through Step 3 again and present Step 5. Otherwise the cycle is
+complete and ongoing notifications come from the running watcher.
+(A persistent watcher's Monitor path doesn't need this when a
+watch was already running continuously.)
 
 **Always skip the prompt** when the user has explicitly said "no
 monitoring this session" earlier in the conversation, when the
@@ -425,7 +433,7 @@ host has neither line streaming nor background-completion wakeups
 | Host agent | Wakeup primitive | Notes |
 | --- | --- | --- |
 | Claude Code | `Monitor` tool, `persistent: true`, `timeout_ms: 3600000` (`start` **without** `--exit-on-change`) | Each stdout line becomes a real-time notification while the watcher stays alive across multiple emits. Stop with `pr-watch.sh stop` (preferred), or `TaskStop` as a last resort. **Do not** use `Bash` with `run_in_background: true` (completion-only) when `Monitor` is available. |
-| Antigravity | `run_command` background task (`WaitMsBeforeAsync: 4000`, `IsDaemon: false`) with `start --exit-on-change` | `run_command` wakes the agent on process exit rather than per stdout line. `--exit-on-change` keeps polling in bash (baseline prints within the initial wait window) and exits `0` right after emitting the first delta line, waking the agent to auto-run Steps 1–3 and present Step 5 (where picking **Monitor** or **Both** re-arms the watch). |
+| Antigravity | `run_command` background task (`WaitMsBeforeAsync: 4000`, `IsDaemon: false`) with `start --exit-on-change` | `run_command` wakes the agent on process exit rather than per stdout line. `--exit-on-change` keeps polling in bash (baseline prints within the initial wait window) and exits `0` right after emitting the first delta line, waking the agent to auto-run Steps 1–3 and present Step 5 (where picking **Monitor** or **Both** re-arms the watch and runs the verification re-fetch across all three streams so activity during the Step 5 pause isn't folded into baseline). |
 | Codex | Capture-only fallback (see below, `start` **without** `--exit-on-change`) | Neither line streaming nor cross-turn completion wakeups. Use the persistent `nohup … > log &` form (never `--exit-on-change`, which would stop recording after the first event); read the log when the user asks "anything new?" **Do not** run a blocking foreground `start` — it stalls the turn for the full budget. |
 
 Other hosts: use persistent `start` if the host streams stdout lines
@@ -521,14 +529,20 @@ deadline (or until the PR settles).
 
 The script's final line is one of:
 
+- `PR#<PR>: <N> new event(s) — ...` *(when started with
+  `--exit-on-change`)* → expected first-delta completion; handle
+  solely through the `PR#<n>: N new event(s)` auto-triage flow
+  above (re-enter Step 1 → Step 3 → Step 5), **not** as an
+  unexpected stop.
 - `PR#<PR> MERGED — watch stopping` or `CLOSED` → tell the user the
   PR is settled; no re-arm needed.
 - `PR#<PR> <budget>s watch elapsed without merge — stopping (re-arm
   to continue)` → ask if they want a fresh window.
 
-If the background process exits without emitting one of the above
-(host killed it, machine slept, etc.), tell the user the watch
-stopped unexpectedly and ask whether to re-arm. Silence after a
-watch ends is a bug — surface the end state in the same turn it
+If the background process exits without emitting one of the above —
+or exits after a delta line when `--exit-on-change` was **not**
+passed (host killed it, machine slept, etc.) — tell the user the
+watch stopped unexpectedly and ask whether to re-arm. Silence after
+a watch ends is a bug — surface the end state in the same turn it
 happens, don't wait for the user to ask "is the watch still
 running?"
