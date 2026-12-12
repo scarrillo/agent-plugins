@@ -35,6 +35,13 @@ read_key() { sed -n "s/^$1=//p" "$SESSION/target.env" | head -1; }
 MODE=$(read_key MODE); MODE=${MODE:-uncommitted}
 BASE_REF=$(read_key BASE_REF)
 CODEX_NATIVE=$(read_key CODEX_NATIVE); CODEX_NATIVE=${CODEX_NATIVE:-0}
+CODEX_FOCUS_OVERRIDE=0
+# Native `codex review --uncommitted/--base` rejects a prompt argument and
+# ignores prompts/codex.md; fall back to packet mode when focus.md is present
+# so the user's focus text is never silently dropped.
+if [ "$CODEX_NATIVE" = 1 ] && [ -s "$SESSION/focus.md" ]; then
+  CODEX_NATIVE=0; CODEX_FOCUS_OVERRIDE=1
+fi
 case $BASE_REF in *[\$\`\;\|\&\<\>\(\)]*|-*) echo "review-fanout.sh: refusing suspicious BASE_REF: $BASE_REF" >&2; exit 2 ;; esac
 # Settings: env var → repo .council/review-council.env → ~/.council/review-council.env → default.
 SETTINGS="$(dirname "$0")/settings.sh"
@@ -209,7 +216,7 @@ run_member() {
   export WRAPPER_PIDFILE="$SESSION/logs/$m.pid"
   if [ ! -f "$PF" ]; then
     echo "review-fanout.sh: no prompt for $m at $PF" > "$LF"
-    printf '%s\tno prompt\t0s\t%s\n' "$m" "$RF" >> "$SESSION/status.md"
+    printf '%s\tno prompt\t0s\tunknown\t%s\n' "$m" "$RF" >> "$SESSION/status.md"
     return
   fi
   case $m in
@@ -232,9 +239,11 @@ run_member() {
         fi
         rc=$?; [ "$(tree_sig)" != "$tree_before" ] && tree_changed=1; (exit "$rc")
       else
-        # Packet-only review (e.g. a PR that is not checked out here).
+        # Packet-only review (e.g. a PR that is not checked out here, or focus.md override).
+        : > "$LF"
+        [ "$CODEX_FOCUS_OVERRIDE" = 1 ] && echo "review-fanout.sh: CODEX_NATIVE=1 overridden to 0 (focus.md is non-empty)" >> "$LF"
         local xm=(); [ -n "$CODEX_MODEL" ] && xm=(-m "$CODEX_MODEL")
-        with_timeout codex exec ${xm[@]+"${xm[@]}"} --skip-git-repo-check -s read-only --color never -o "$RF" - < "$PF" > "$LF" 2>&1
+        with_timeout codex exec ${xm[@]+"${xm[@]}"} --skip-git-repo-check -s read-only --color never -o "$RF" - < "$PF" >> "$LF" 2>&1
       fi ;;
     claude)
       # Fresh process, no session memory. --restricted drops Bash/WebFetch and

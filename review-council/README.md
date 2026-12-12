@@ -50,7 +50,7 @@ Detected at run time. The council lead is the model you run the skill with.
 
 | Member        | CLI       | Default model                                                                        | Kept read-only by                                                                          |
 | ------------- | --------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
-| `codex`       | `codex`   | The current CLI default or use `CODEX_MODEL` to pin a different model                | the built-in `codex review` on a clean tree, else a read-only `codex exec` over the packet |
+| `codex`       | `codex`   | The current CLI default or use `CODEX_MODEL` to pin a different model                | the built-in `codex review` on a clean tree (with no focus text), else a read-only `codex exec` over the packet |
 | `claude`      | `claude`  | The current CLI default or use `CLAUDE_MODEL` to pin a different model               | `--restricted`, file tools only, no MCP                                                    |
 | `copilot`     | `copilot` | Uses Copilot Fusion router at the `balance` tier. Fusion chooses which model to use. | file tools only; GitHub MCP tools removed, nothing reaches github.com                      |
 | `antigravity` | `agy`     | first available of Gemini 4 Neon, Gemini 4 Carbon, Gemini 3.8 Flash, at `high` effort | session deny rules for commands, writes, URLs, and MCP (run in plan mode, which only changes the prompt) |

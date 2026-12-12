@@ -11,7 +11,8 @@
 #   PR#<pr> state=OPEN
 #   PR#<pr> state=MERGED, stopped active watch (pid=...)
 #   PR#<pr> state=CLOSED, stale lockfile removed
-#   PR#<pr> state=UNKNOWN, no active watch    (gh lookup failed)
+#   PR#<pr> state=UNKNOWN, active watch preserved (pid=...)   (gh lookup failed)
+#   PR#<pr> state=UNKNOWN, no active watch                    (gh lookup failed)
 # Always exits 0; callers branch on the parsed state, not exit code.
 #
 # `start` polls the PR every 120s until the budget elapses, the PR
@@ -49,7 +50,7 @@ for dep in gh jq; do
   fi
 done
 
-action=${1:?usage: pr-watch.sh <start|stop> <owner> <repo> <pr-number> [...]}
+action=${1:?usage: pr-watch.sh <check|start|stop> <owner> <repo> <pr-number> [...]}
 shift
 
 owner=${1:?owner}
@@ -107,6 +108,11 @@ is_our_watcher() {
     | grep -Eq "pr-watch\.sh start $owner $repo $pr( |$)"
 }
 
+pid_alive() {
+  case "${1:-}" in ''|*[!0-9]*|0*) return 1 ;; esac
+  kill -0 "$1" 2>/dev/null
+}
+
 case "$action" in
   check)
     state=$(gh pr view "$pr" --repo "$owner/$repo" --json state --jq '.state' 2>/dev/null) || state=""
@@ -117,8 +123,29 @@ case "$action" in
       exit 0
     fi
 
-    # Settled (or unknown) — stop any active watch as a backstop in case
-    # the watch's own state-detection hasn't yet polled.
+    if [ "$state" = "UNKNOWN" ]; then
+      # Transient gh failure: preserve any live watcher (matches `start`, which
+      # only stops on a confirmed non-OPEN state). If `ps` is blocked (e.g. a
+      # sandboxed runner) while the PID is still alive, keep the lockfile rather
+      # than orphaning a live watcher; only remove it when the PID is dead or
+      # `ps` succeeded and showed a different process owns that PID.
+      if [ -f "$lockfile" ]; then
+        pid=$(cat "$lockfile" 2>/dev/null)
+        if is_our_watcher "$pid" \
+           || { pid_alive "$pid" && [ -z "$(ps -ww -p "$pid" -o command= 2>/dev/null)" ]; }; then
+          echo "PR#$pr state=UNKNOWN, active watch preserved (pid=$pid)"
+        else
+          rm -f "$lockfile"
+          echo "PR#$pr state=UNKNOWN, stale lockfile removed"
+        fi
+      else
+        echo "PR#$pr state=UNKNOWN, no active watch"
+      fi
+      exit 0
+    fi
+
+    # Confirmed settled (MERGED or CLOSED) — stop any active watch as a
+    # backstop in case the watch's own state-detection hasn't yet polled.
     if [ -f "$lockfile" ]; then
       pid=$(cat "$lockfile" 2>/dev/null)
       if is_our_watcher "$pid"; then
@@ -135,7 +162,12 @@ case "$action" in
     ;;
 
   start)
-    budget=${4:-3600}
+    budget=${4-3600}
+    case "$budget" in
+      ''|*[!0-9]*|0*)
+        echo "pr-watch.sh: invalid budget '$budget' (expected positive integer seconds, no leading zeros)" >&2
+        exit 2 ;;
+    esac
 
     # Self-deduplicate: at most one watcher per PR. If a previous
     # instance is still running for this same (owner, repo, pr), kill
