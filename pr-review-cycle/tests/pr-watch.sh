@@ -32,8 +32,17 @@ if [ "${1:-}" = pr ] && [ "${2:-}" = view ]; then
   exit 0
 fi
 if [ "${1:-}" = api ]; then
-  case "${2:-}" in
+  # With --paginate, endpoint is $3; without, $2.
+  ep=${2:-}; [ "$ep" = "--paginate" ] && ep=${3:-}
+  case "$ep" in
     user) printf 'stub-self\n'; exit 0 ;;
+    */issues/*/comments)
+      if [ -n "${GH_STUB_ISS_FILE:-}" ] && [ -f "$GH_STUB_ISS_FILE" ]; then
+        cat "$GH_STUB_ISS_FILE"
+      else
+        printf '[]\n'
+      fi
+      exit 0 ;;
     *) printf '[]\n'; exit 0 ;;
   esac
 fi
@@ -78,12 +87,19 @@ export GH_STUB_STATE_FILE="$TMP/state"
 export GH_STUB_POLL_MARKER=""
 echo "OPEN" > "$GH_STUB_STATE_FILE"
 
-# 1. Invalid budgets fail fast with exit 2.
+# 1. Invalid budgets and unknown/extra args fail fast with exit 2.
 for bad in "" 0 060 30m -5 foo; do
   PATH="$BIN:$PATH" bash "$WATCH" start "$OWNER" "$REPO" "$PR" "$bad" >/dev/null 2>&1
   rc=$?
   if [ "$rc" = 2 ]; then ok "rejects invalid budget '$bad'"
   else fail "rejects invalid budget '$bad'" "got rc=$rc, expected 2"; fi
+done
+for bad_args in "--bogus" "120 extra"; do
+  # shellcheck disable=SC2086
+  PATH="$BIN:$PATH" bash "$WATCH" start "$OWNER" "$REPO" "$PR" $bad_args >/dev/null 2>&1
+  rc=$?
+  if [ "$rc" = 2 ]; then ok "rejects invalid args '$bad_args'"
+  else fail "rejects invalid args '$bad_args'" "got rc=$rc, expected 2"; fi
 done
 
 # 2. Unknown state with no lockfile.
@@ -170,6 +186,77 @@ if [[ "$out" == "PR#$PR state=MERGED, stopped active watch (pid="* ]] && ! kill 
   WATCH_PID=""
 else
   fail "MERGED check stops active watcher" "got '$out' alive=$(kill -0 "$WATCH_PID" 2>/dev/null && echo yes || echo no)"
+fi
+
+# 5. Persistent `start` (Claude Monitor mode) stays alive across multiple delta waves.
+export GH_STUB_ISS_FILE="$TMP/iss.json"
+printf '[]\n' > "$GH_STUB_ISS_FILE"
+echo "OPEN" > "$GH_STUB_STATE_FILE"
+export GH_STUB_POLL_MARKER="$TMP/polled-persist"
+rm -f "$GH_STUB_POLL_MARKER"
+PR_WATCH_INTERVAL=1 PATH="$BIN:$PATH" bash "$WATCH" start "$OWNER" "$REPO" "$PR" 30 >"$TMP/persist.log" 2>&1 &
+WATCH_PID=$!
+[ "$USE_PS_SHIM" = 1 ] && printf 'bash %s start %s %s %s 30\n' "$WATCH" "$OWNER" "$REPO" "$PR" > "$TMP/cmd-$WATCH_PID"
+for _ in $(seq 1 50); do [ -f "$LOCK" ] && [ -f "$GH_STUB_POLL_MARKER" ] && break; sleep 0.1; done
+export GH_STUB_POLL_MARKER=""
+
+printf '[{"user":{"login":"alice"}}]\n' > "$GH_STUB_ISS_FILE"
+for _ in $(seq 1 30); do grep -q "recent: alice$" "$TMP/persist.log" 2>/dev/null && break; sleep 0.1; done
+printf '[{"user":{"login":"alice"}},{"user":{"login":"bob"}}]\n' > "$GH_STUB_ISS_FILE"
+for _ in $(seq 1 30); do grep -q "recent: alice,bob$" "$TMP/persist.log" 2>/dev/null && break; sleep 0.1; done
+
+if kill -0 "$WATCH_PID" 2>/dev/null \
+   && grep -q "recent: alice$" "$TMP/persist.log" \
+   && grep -q "recent: alice,bob$" "$TMP/persist.log"; then
+  ok "persistent start stays alive across multiple emits (Claude mode)"
+else
+  fail "persistent start stays alive across multiple emits (Claude mode)" "alive=$(kill -0 "$WATCH_PID" 2>/dev/null && echo y || echo n) log=$(tr '\n' '|' < "$TMP/persist.log")"
+fi
+PATH="$BIN:$PATH" bash "$WATCH" stop "$OWNER" "$REPO" "$PR" >/dev/null 2>&1
+for _ in $(seq 1 20); do kill -0 "$WATCH_PID" 2>/dev/null || break; sleep 0.1; done
+WATCH_PID=""
+
+# 6. `start --exit-on-change` (Antigravity mode) survives baseline, matches
+#    is_our_watcher, and exits 0 immediately after the first delta emit.
+printf '[{"user":{"login":"bot"}}]\n' > "$GH_STUB_ISS_FILE"
+echo "OPEN" > "$GH_STUB_STATE_FILE"
+export GH_STUB_POLL_MARKER="$TMP/polled-once"
+rm -f "$GH_STUB_POLL_MARKER"
+PR_WATCH_INTERVAL=1 PATH="$BIN:$PATH" bash "$WATCH" start --exit-on-change "$OWNER" "$REPO" "$PR" 30 >"$TMP/once.log" 2>&1 &
+WATCH_PID=$!
+[ "$USE_PS_SHIM" = 1 ] && printf 'bash %s start --exit-on-change %s %s %s 30\n' "$WATCH" "$OWNER" "$REPO" "$PR" > "$TMP/cmd-$WATCH_PID"
+for _ in $(seq 1 50); do [ -f "$LOCK" ] && [ -f "$GH_STUB_POLL_MARKER" ] && break; sleep 0.1; done
+export GH_STUB_POLL_MARKER=""
+
+if kill -0 "$WATCH_PID" 2>/dev/null && grep -q "^PR#$PR baseline: 1 existing event(s)" "$TMP/once.log"; then
+  ok "--exit-on-change stays alive after baseline emit"
+else
+  fail "--exit-on-change stays alive after baseline emit" "alive=$(kill -0 "$WATCH_PID" 2>/dev/null && echo y || echo n) log=$(cat "$TMP/once.log")"
+fi
+
+echo "FAIL" > "$GH_STUB_STATE_FILE"
+out=$(PATH="$BIN:$PATH" bash "$WATCH" check "$OWNER" "$REPO" "$PR")
+echo "OPEN" > "$GH_STUB_STATE_FILE"
+if [ "$out" = "PR#$PR state=UNKNOWN, active watch preserved (pid=$WATCH_PID)" ]; then
+  ok "is_our_watcher recognizes start --exit-on-change"
+else
+  fail "is_our_watcher recognizes start --exit-on-change" "got '$out'"
+fi
+
+printf '[{"user":{"login":"bot"}},{"user":{"login":"reviewer"}}]\n' > "$GH_STUB_ISS_FILE"
+for _ in $(seq 1 35); do kill -0 "$WATCH_PID" 2>/dev/null || break; sleep 0.1; done
+if kill -0 "$WATCH_PID" 2>/dev/null; then
+  once_rc="still-alive"
+else
+  wait "$WATCH_PID" 2>/dev/null; once_rc=$?
+fi
+if [ "$once_rc" = 0 ] && [ ! -f "$LOCK" ] \
+   && grep -q "^PR#$PR: 1 new event(s).*reviewer" "$TMP/once.log" \
+   && ! grep -q "watch elapsed" "$TMP/once.log"; then
+  ok "--exit-on-change exits 0 and cleans lockfile on first delta"
+  WATCH_PID=""
+else
+  fail "--exit-on-change exits 0 and cleans lockfile on first delta" "rc=$once_rc lock=$([ -f "$LOCK" ] && echo y || echo n) log=$(tr '\n' '|' < "$TMP/once.log")"
 fi
 
 [ "$fails" = 0 ] && echo "all pr-watch checks passed" || { echo "$fails pr-watch check(s) failed"; exit 1; }
