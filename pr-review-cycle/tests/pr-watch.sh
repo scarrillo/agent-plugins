@@ -201,13 +201,13 @@ for _ in $(seq 1 50); do [ -f "$LOCK" ] && [ -f "$GH_STUB_POLL_MARKER" ] && brea
 export GH_STUB_POLL_MARKER=""
 
 printf '[{"user":{"login":"alice"}}]\n' > "$GH_STUB_ISS_FILE"
-for _ in $(seq 1 30); do grep -q "recent: alice" "$TMP/persist.log" 2>/dev/null && break; sleep 0.1; done
+for _ in $(seq 1 30); do grep -q "recent: alice$" "$TMP/persist.log" 2>/dev/null && break; sleep 0.1; done
 printf '[{"user":{"login":"alice"}},{"user":{"login":"bob"}}]\n' > "$GH_STUB_ISS_FILE"
-for _ in $(seq 1 30); do grep -q "recent: alice,bob" "$TMP/persist.log" 2>/dev/null && break; sleep 0.1; done
+for _ in $(seq 1 30); do grep -q "recent: alice,bob$" "$TMP/persist.log" 2>/dev/null && break; sleep 0.1; done
 
 if kill -0 "$WATCH_PID" 2>/dev/null \
-   && grep -q "recent: alice" "$TMP/persist.log" \
-   && grep -q "recent: alice,bob" "$TMP/persist.log"; then
+   && grep -q "recent: alice$" "$TMP/persist.log" \
+   && grep -q "recent: alice,bob$" "$TMP/persist.log"; then
   ok "persistent start stays alive across multiple emits (Claude mode)"
 else
   fail "persistent start stays alive across multiple emits (Claude mode)" "alive=$(kill -0 "$WATCH_PID" 2>/dev/null && echo y || echo n) log=$(tr '\n' '|' < "$TMP/persist.log")"
@@ -245,8 +245,14 @@ fi
 
 printf '[{"user":{"login":"bot"}},{"user":{"login":"reviewer"}}]\n' > "$GH_STUB_ISS_FILE"
 for _ in $(seq 1 35); do kill -0 "$WATCH_PID" 2>/dev/null || break; sleep 0.1; done
-wait "$WATCH_PID" 2>/dev/null; once_rc=$?
-if [ "$once_rc" = 0 ] && [ ! -f "$LOCK" ] && grep -q "^PR#$PR: 1 new event(s).*reviewer" "$TMP/once.log"; then
+if kill -0 "$WATCH_PID" 2>/dev/null; then
+  once_rc="still-alive"
+else
+  wait "$WATCH_PID" 2>/dev/null; once_rc=$?
+fi
+if [ "$once_rc" = 0 ] && [ ! -f "$LOCK" ] \
+   && grep -q "^PR#$PR: 1 new event(s).*reviewer" "$TMP/once.log" \
+   && ! grep -q "watch elapsed" "$TMP/once.log"; then
   ok "--exit-on-change exits 0 and cleans lockfile on first delta"
   WATCH_PID=""
 else
