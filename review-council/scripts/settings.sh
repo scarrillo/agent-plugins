@@ -24,7 +24,9 @@ SPEC='MEMBERS @@  @@ ^[a-z, ]*$ @@ default members (comma list); empty = every d
 RUN_MODE @@ ask @@ ^(ask|wait|background)$ @@ what to do when neither --wait nor --background is given
 REVIEW_TIMEOUT @@ 900 @@ ^[1-9][0-9]*$ @@ seconds per member (positive)
 CLAUDE_MODEL @@  @@ ^[A-Za-z0-9._:-]*$ @@ claude -p --model (empty = CLI default)
+CLAUDE_EFFORT @@  @@ ^(low|medium|high|xhigh|max)?$ @@ claude -p --effort (empty = CLI default; --adversarial uses high when default)
 CODEX_MODEL @@  @@ ^[A-Za-z0-9._:-]*$ @@ codex model (empty = CLI default)
+CODEX_EFFORT @@  @@ ^(none|minimal|low|medium|high|xhigh)?$ @@ codex model_reasoning_effort (empty = CLI default; --adversarial uses high when default)
 COPILOT_MODEL @@ fusion @@ ^[A-Za-z0-9._:-]*$ @@ copilot --model; fusion = GitHub router; empty = CLI default
 COPILOT_AUTO_TIER @@ balance @@ ^(balance|intelligence)$ @@ Fusion profile; balance = app Standard
 COPILOT_EFFORT @@ medium @@ ^(none|minimal|low|medium|high|xhigh|max)$ @@ --reasoning-effort for a pinned copilot model

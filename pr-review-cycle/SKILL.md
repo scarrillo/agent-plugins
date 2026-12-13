@@ -379,9 +379,9 @@ Step 0 already exited because the PR was merged/closed.
 ### Arming the watch
 
 `pr-watch.sh start` polls every 120s (default budget `3600`s; pass a
-custom duration in seconds as the fourth positional argument after
-`<pr>`, e.g. `... start scarrillo HeartCast 39 1800`), emits one
-stdout line only when activity changes, self-deduplicates via
+custom duration in seconds as the fourth positional argument to `start`,
+immediately after `<pr>`, e.g. `... start scarrillo HeartCast 39 1800`),
+emits one stdout line only when activity changes, self-deduplicates via
 `/tmp/pr-watch-<owner>-<repo>-<pr>.pid`, and exits cleanly on PR
 merge/close or budget elapse.
 

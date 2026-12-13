@@ -5,11 +5,12 @@
 #
 # usage: review-fanout.sh [--adversarial] <session-dir> <member>...   (run from the project dir)
 # settings (env var, or persisted via settings.sh — run `settings.sh show`):
-#        REVIEW_TIMEOUT, CLAUDE_MODEL, CODEX_MODEL, COPILOT_MODEL,
-#        COPILOT_AUTO_TIER, COPILOT_EFFORT, AGY_MODEL, AGY_MODEL_ORDER, AGY_EFFORT.
+#        REVIEW_TIMEOUT, CLAUDE_MODEL, CLAUDE_EFFORT, CODEX_MODEL, CODEX_EFFORT,
+#        COPILOT_MODEL, COPILOT_AUTO_TIER, COPILOT_EFFORT, AGY_MODEL,
+#        AGY_MODEL_ORDER, AGY_EFFORT.
 # per-run options:
-#        --adversarial (or ADVERSARIAL=1 in target.env / env) — force packet mode on
-#        Codex and escalate reasoning effort / router tier on members that support it.
+#        --adversarial (or ADVERSARIAL=1 in target.env) — force packet mode on
+#        Codex and escalate reasoning effort / router tier on members at default.
 #
 # Expects in <session-dir>:
 #   target.env            MODE=uncommitted|unpushed|branch|pr  BASE_REF=<ref>  CODEX_NATIVE=0|1
@@ -46,7 +47,7 @@ MODE=$(read_key MODE); MODE=${MODE:-uncommitted}
 BASE_REF=$(read_key BASE_REF)
 CODEX_NATIVE=$(read_key CODEX_NATIVE); CODEX_NATIVE=${CODEX_NATIVE:-0}
 FILE_ADVERSARIAL=$(read_key ADVERSARIAL)
-ADVERSARIAL=${CLI_ADVERSARIAL:-${ADVERSARIAL:-${FILE_ADVERSARIAL:-0}}}
+ADVERSARIAL=${CLI_ADVERSARIAL:-${FILE_ADVERSARIAL:-0}}
 case $ADVERSARIAL in 0|1) ;; *) echo "review-fanout.sh: ADVERSARIAL must be 0 or 1 (got '$ADVERSARIAL')" >&2; exit 2 ;; esac
 CODEX_OVERRIDE_REASONS=""
 # Native `codex review --uncommitted/--base` rejects a prompt argument and
@@ -66,10 +67,21 @@ SETTINGS="$(dirname "$0")/settings.sh"
 [ -f "$SETTINGS" ] || { echo "review-fanout.sh: missing $SETTINGS" >&2; exit 2; }
 setting() { bash "$SETTINGS" get "$1"; }
 setting_source() { bash "$SETTINGS" source "$1"; }
+# Capture setting sources BEFORE assigning to variables whose names match
+# settings keys: if the caller exported an invalid value (which settings.sh
+# ignores as `default`), reassigning that exported variable name here would make
+# a later `setting_source` call see a valid `env` override instead of `default`.
+CLAUDE_EFFORT_SRC=$(setting_source CLAUDE_EFFORT)
+CODEX_EFFORT_SRC=$(setting_source CODEX_EFFORT)
+COPILOT_EFFORT_SRC=$(setting_source COPILOT_EFFORT)
+COPILOT_AUTO_TIER_SRC=$(setting_source COPILOT_AUTO_TIER)
+AGY_EFFORT_SRC=$(setting_source AGY_EFFORT)
 TIMEOUT=$(setting REVIEW_TIMEOUT)
 case $TIMEOUT in ''|*[!0-9]*|0) echo "review-fanout.sh: REVIEW_TIMEOUT must be a positive integer (got '$TIMEOUT')" >&2; exit 2 ;; esac
 CLAUDE_MODEL=$(setting CLAUDE_MODEL)
+CLAUDE_EFFORT=$(setting CLAUDE_EFFORT)
 CODEX_MODEL=$(setting CODEX_MODEL)
+CODEX_EFFORT=$(setting CODEX_EFFORT)
 COPILOT_MODEL=$(setting COPILOT_MODEL)
 COPILOT_EFFORT=$(setting COPILOT_EFFORT)
 COPILOT_AUTO_TIER=$(setting COPILOT_AUTO_TIER)
@@ -247,23 +259,28 @@ run_member() {
         # It reads the LIVE working tree while it runs, unlike the other members
         # who review the frozen packet; snapshot the tree before and after so a
         # change during the run is flagged rather than silently mixed in.
-        local cm=(); [ -n "$CODEX_MODEL" ] && cm=(-c "model=\"$CODEX_MODEL\"")
+        local cm=() ce=()
+        [ -n "$CODEX_MODEL" ] && cm=(-c "model=\"$CODEX_MODEL\"")
+        [ -n "$CODEX_EFFORT" ] && ce=(-c "model_reasoning_effort=\"$CODEX_EFFORT\"")
         tree_before=$(tree_sig)
         if [ "$MODE" = uncommitted ]; then
-          with_timeout codex review ${cm[@]+"${cm[@]}"} --uncommitted < /dev/null > "$RF" 2> "$LF"
+          with_timeout codex review ${cm[@]+"${cm[@]}"} ${ce[@]+"${ce[@]}"} --uncommitted < /dev/null > "$RF" 2> "$LF"
         elif [ -z "$BASE_REF" ]; then
           echo "review-fanout.sh: CODEX_NATIVE=1 with MODE=$MODE needs BASE_REF in target.env" > "$LF"; false
         else
-          with_timeout codex review ${cm[@]+"${cm[@]}"} --base "$BASE_REF" < /dev/null > "$RF" 2> "$LF"
+          with_timeout codex review ${cm[@]+"${cm[@]}"} ${ce[@]+"${ce[@]}"} --base "$BASE_REF" < /dev/null > "$RF" 2> "$LF"
         fi
         rc=$?; [ "$(tree_sig)" != "$tree_before" ] && tree_changed=1; (exit "$rc")
       else
         # Packet-only review (PR, dirty tree, redacted hunk, focus/criteria/adversarial override).
         : > "$LF"
         [ -n "$CODEX_OVERRIDE_REASONS" ] && echo "review-fanout.sh: CODEX_NATIVE=1 overridden to 0 ($CODEX_OVERRIDE_REASONS)" >> "$LF"
-        local xm=(); [ -n "$CODEX_MODEL" ] && xm=(-m "$CODEX_MODEL")
-        local xadv=(); [ "$ADVERSARIAL" = 1 ] && xadv=(-c 'model_reasoning_effort="high"')
-        with_timeout codex exec ${xm[@]+"${xm[@]}"} ${xadv[@]+"${xadv[@]}"} --skip-git-repo-check -s read-only --color never -o "$RF" - < "$PF" >> "$LF" 2>&1
+        local codex_eff=$CODEX_EFFORT
+        [ "$ADVERSARIAL" = 1 ] && [ "$CODEX_EFFORT_SRC" = default ] && codex_eff=high
+        local xm=() xe=()
+        [ -n "$CODEX_MODEL" ] && xm=(-m "$CODEX_MODEL")
+        [ -n "$codex_eff" ] && xe=(-c "model_reasoning_effort=\"$codex_eff\"")
+        with_timeout codex exec ${xm[@]+"${xm[@]}"} ${xe[@]+"${xe[@]}"} --skip-git-repo-check -s read-only --color never -o "$RF" - < "$PF" >> "$LF" 2>&1
       fi ;;
     claude)
       # Fresh process, no session memory. --restricted drops Bash/WebFetch and
@@ -273,9 +290,12 @@ run_member() {
       # text is extracted into $RF afterwards. --restricted does not ignore the
       # global config, where verbose=true turns the JSON into an event list, so
       # the single-result shape is pinned with --settings.
-      local clm=(); [ -n "$CLAUDE_MODEL" ] && clm=(--model "$CLAUDE_MODEL")
-      local cladv=(); [ "$ADVERSARIAL" = 1 ] && cladv=(--effort high)
-      with_timeout claude -p ${clm[@]+"${clm[@]}"} ${cladv[@]+"${cladv[@]}"} --restricted --tools Read,Grep,Glob --strict-mcp-config \
+      local claude_eff=$CLAUDE_EFFORT
+      [ "$ADVERSARIAL" = 1 ] && [ "$CLAUDE_EFFORT_SRC" = default ] && claude_eff=high
+      local clm=() cle=()
+      [ -n "$CLAUDE_MODEL" ] && clm=(--model "$CLAUDE_MODEL")
+      [ -n "$claude_eff" ] && cle=(--effort "$claude_eff")
+      with_timeout claude -p ${clm[@]+"${clm[@]}"} ${cle[@]+"${cle[@]}"} --restricted --tools Read,Grep,Glob --strict-mcp-config \
         --settings '{"verbose":false}' --no-session-persistence --add-dir "$SESSION" --output-format json < "$PF" > "$LF.json" 2> "$LF" ;;
     copilot)
       # GitHub Copilot CLI, headless. --available-tools limits the model to
@@ -289,8 +309,8 @@ run_member() {
       # Empty COPILOT_MODEL = the CLI's own default: no model, tier, or effort flags.
       local cop_tier=$COPILOT_AUTO_TIER cop_eff=$COPILOT_EFFORT
       if [ "$ADVERSARIAL" = 1 ]; then
-        [ "$(setting_source COPILOT_AUTO_TIER)" = default ] && cop_tier=intelligence
-        [ "$(setting_source COPILOT_EFFORT)" = default ] && cop_eff=high
+        [ "$COPILOT_AUTO_TIER_SRC" = default ] && cop_tier=intelligence
+        [ "$COPILOT_EFFORT_SRC" = default ] && cop_eff=high
       fi
       local tuning=()
       case $COPILOT_MODEL in
@@ -336,12 +356,14 @@ run_member() {
             echo "review-fanout.sh: agy models timed out; member timeout (${TIMEOUT}s) exhausted" >> "$LF"
           elif [ "$mrc" -eq 0 ] && [ -n "$avail" ]; then
             # shellcheck disable=SC2086  # order is validated: families, commas, spaces
-            if [ "$ADVERSARIAL" = 1 ] && [ "$(setting_source AGY_EFFORT)" = default ] \
-               && agy_model=$(printf '%s\n' "$avail" | agy_pick xhigh $order); then
-              agy_eff=xhigh
-              agy_how="first available of AGY_MODEL_ORDER, adversarial"
-            elif agy_model=$(printf '%s\n' "$avail" | agy_pick "$AGY_EFFORT" $order); then
-              agy_how="first available of AGY_MODEL_ORDER"
+            if agy_model=$(printf '%s\n' "$avail" | agy_pick "$AGY_EFFORT" $order); then
+              if [ "$ADVERSARIAL" = 1 ] && [ "$AGY_EFFORT_SRC" = default ] \
+                 && printf '%s\n' "$avail" | agy_pick xhigh "$agy_model" >/dev/null; then
+                agy_eff=xhigh
+                agy_how="first available of AGY_MODEL_ORDER, adversarial"
+              else
+                agy_how="first available of AGY_MODEL_ORDER"
+              fi
             else
               agy_go=1; agy_model=""
               { echo "review-fanout.sh: no AGY_MODEL_ORDER family ($AGY_MODEL_ORDER) is offered at effort $AGY_EFFORT. agy offers:"
