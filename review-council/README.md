@@ -7,15 +7,28 @@ A cross-agent skill built to the [agentskills.io](https://agentskills.io) spec. 
 ```
 /review-council
 /review-council unpushed
+/review-council branch --criteria
+/review-council branch --adversarial focus on race conditions
 /review-council branch just codex, antigravity   focus on error handling
-/review-council pr 59 --background
+/review-council pr 59 --criteria --adversarial --background
 /review-council settings
 ```
 
 ### Full Options 
 ```
-/review-council [uncommitted|unpushed|branch|pr <N>|settings] [--base <ref>] [--wait|--background] [just <members>] [focus text]
+/review-council [uncommitted|unpushed|branch|pr <N>|settings] [--base <ref>] [--criteria [path]] [--adversarial] [--wait|--background] [just <members>] [focus text]
 ```
+
+### Explicit Per-Run Options (`--criteria`, `--adversarial`)
+
+Both flags are **strictly opt-in per run** — omitted by default so standard `/review-council` runs stay unsteered unless you ask for them:
+
+- **`--criteria [<path>]`**: Injects structured review lenses (Security, Performance, Error handling, Accessibility & platform conventions, and Behavioral regressions) from [`rules/default-review-rules.md`](rules/default-review-rules.md). With no `<path>`, it merges `review-rules.md` (or `review-cycle-rules.md`, shared with `pr-review-cycle`) from the target's base ref (or the PR's base repository and `baseRefOid` in `pr <N>` mode) via frontmatter `mode: append` (default) or `mode: replace` so untrusted diffs and fork checkouts cannot rewrite their own criteria. With `<path>`, it loads that file directly (standalone unless its frontmatter sets `mode: append`). Forces packet mode on Codex so all members follow the same ruleset.
+- **`--adversarial`**: Switches every member to a challenge-review prompt (pressure-testing design choices, hidden assumptions, partial-failure/rollback states, races, and trust boundaries, requiring a concrete break scenario per finding) **and** escalates reasoning effort / tier on the CLIs that support it (unless you explicitly pinned a tier/effort):
+  - `codex` → packet mode (`codex exec -s read-only`) + `-c 'model_reasoning_effort="high"'` (when `CODEX_EFFORT` is at default)
+  - `claude` → `--effort high` (when `CLAUDE_EFFORT` is at default)
+  - `copilot` → Fusion router `--auto-tier intelligence` (or pinned `--reasoning-effort high`, when at default)
+  - `antigravity` → upgrades the chosen `AGY_MODEL_ORDER` family to `xhigh` if `agy models` offers it (e.g. `gemini-4-neon/xhigh`), keeping `high` otherwise
 Full settings defined at the bottom of this document. 
 
 ## Code Review Results
@@ -50,7 +63,7 @@ Detected at run time. The council lead is the model you run the skill with.
 
 | Member        | CLI       | Default model                                                                        | Kept read-only by                                                                          |
 | ------------- | --------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
-| `codex`       | `codex`   | The current CLI default or use `CODEX_MODEL` to pin a different model                | the built-in `codex review` on a clean tree (with no focus text), else a read-only `codex exec` over the packet |
+| `codex`       | `codex`   | The current CLI default or use `CODEX_MODEL` to pin a different model                | the built-in `codex review` on a clean tree (with no focus, criteria, or `--adversarial`), else a read-only `codex exec` over the packet |
 | `claude`      | `claude`  | The current CLI default or use `CLAUDE_MODEL` to pin a different model               | `--restricted`, file tools only, no MCP                                                    |
 | `copilot`     | `copilot` | Uses Copilot Fusion router at the `balance` tier. Fusion chooses which model to use. | file tools only; GitHub MCP tools removed, nothing reaches github.com                      |
 | `antigravity` | `agy`     | first available of Gemini 4 Neon, Gemini 4 Carbon, Gemini 3.8 Flash, at `high` effort | session deny rules for commands, writes, URLs, and MCP (run in plan mode, which only changes the prompt) |
@@ -116,7 +129,9 @@ Defaults live in `~/.council/review-council.env`, with an optional per-repo `.co
 | `RUN_MODE`          | `ask`              | `wait` or `background` skips the question; `--wait` / `--background` on a run always win |
 | `REVIEW_TIMEOUT`    | `900`              | seconds per member                                                                       |
 | `CLAUDE_MODEL`      | CLI default        | `claude -p --model`                                                                      |
+| `CLAUDE_EFFORT`     | CLI default        | `claude -p --effort` (`--adversarial` uses `high` when at default)                       |
 | `CODEX_MODEL`       | CLI default        | codex model for native and packet runs                                                   |
+| `CODEX_EFFORT`      | CLI default        | codex `model_reasoning_effort` (`--adversarial` uses `high` when at default)             |
 | `COPILOT_MODEL`     | `fusion`           | router, a pinned id such as `gpt-5.6-sol`, or empty for Copilot's own default            |
 | `COPILOT_AUTO_TIER` | `balance`          | Fusion profile; `intelligence` is the higher tier                                        |
 | `COPILOT_EFFORT`    | `medium`           | `--reasoning-effort`, sent only for a pinned Copilot model                               |

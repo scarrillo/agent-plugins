@@ -3,15 +3,21 @@
 # review packet. The lead agent builds the packet (see ../SKILL.md); this
 # script only invokes the members, captures replies, and records status.
 #
-# usage: review-fanout.sh <session-dir> <member>...        (run from the project dir)
+# usage: review-fanout.sh [--adversarial] <session-dir> <member>...   (run from the project dir)
 # settings (env var, or persisted via settings.sh — run `settings.sh show`):
-#        REVIEW_TIMEOUT, CLAUDE_MODEL, CODEX_MODEL, COPILOT_MODEL,
-#        COPILOT_AUTO_TIER, COPILOT_EFFORT, AGY_MODEL, AGY_MODEL_ORDER, AGY_EFFORT.
+#        REVIEW_TIMEOUT, CLAUDE_MODEL, CLAUDE_EFFORT, CODEX_MODEL, CODEX_EFFORT,
+#        COPILOT_MODEL, COPILOT_AUTO_TIER, COPILOT_EFFORT, AGY_MODEL,
+#        AGY_MODEL_ORDER, AGY_EFFORT.
+# per-run options:
+#        --adversarial (or ADVERSARIAL=1 in target.env) — force packet mode on
+#        Codex and escalate reasoning effort / router tier on members at default.
 #
 # Expects in <session-dir>:
 #   target.env            MODE=uncommitted|unpushed|branch|pr  BASE_REF=<ref>  CODEX_NATIVE=0|1
-#                         (plain KEY=value lines, read as data; not sourced)
+#                         [ADVERSARIAL=0|1]  (plain KEY=value lines, read as data; not sourced)
 #   prompts/<member>.md   one prompt per member
+#   [focus.md]            optional user focus text (forces CODEX_NATIVE=0 when non-empty)
+#   [criteria.md]         optional resolved criteria ruleset (forces CODEX_NATIVE=0 when non-empty)
 # Writes:
 #   replies/<member>.md   the member's reply (may be empty on failure)
 #   logs/<member>.log     stderr / progress output
@@ -24,8 +30,13 @@ set -u
 # ${arr[@]+"${arr[@]}"} because a plain "${arr[@]}" on an empty array is an
 # unbound-variable error there.
 
+CLI_ADVERSARIAL=""
+if [ "${1:-}" = "--adversarial" ]; then
+  CLI_ADVERSARIAL=1
+  shift
+fi
 SESSION=${1:-}
-[ -n "$SESSION" ] && [ -d "$SESSION" ] || { echo "usage: review-fanout.sh <session-dir> <member>..." >&2; exit 2; }
+[ -n "$SESSION" ] && [ -d "$SESSION" ] || { echo "usage: review-fanout.sh [--adversarial] <session-dir> <member>..." >&2; exit 2; }
 shift
 [ $# -gt 0 ] || { echo "review-fanout.sh: no members given" >&2; exit 2; }
 [ -f "$SESSION/target.env" ] || { echo "review-fanout.sh: missing $SESSION/target.env" >&2; exit 2; }
@@ -35,22 +46,46 @@ read_key() { sed -n "s/^$1=//p" "$SESSION/target.env" | head -1; }
 MODE=$(read_key MODE); MODE=${MODE:-uncommitted}
 BASE_REF=$(read_key BASE_REF)
 CODEX_NATIVE=$(read_key CODEX_NATIVE); CODEX_NATIVE=${CODEX_NATIVE:-0}
-CODEX_FOCUS_OVERRIDE=0
+FILE_ADVERSARIAL=$(read_key ADVERSARIAL)
+ADVERSARIAL=${CLI_ADVERSARIAL:-${FILE_ADVERSARIAL:-0}}
+case $ADVERSARIAL in 0|1) ;; *) echo "review-fanout.sh: ADVERSARIAL must be 0 or 1 (got '$ADVERSARIAL')" >&2; exit 2 ;; esac
+CODEX_OVERRIDE_REASONS=""
 # Native `codex review --uncommitted/--base` rejects a prompt argument and
-# ignores prompts/codex.md; fall back to packet mode when focus.md is present
-# so the user's focus text is never silently dropped.
-if [ "$CODEX_NATIVE" = 1 ] && [ -s "$SESSION/focus.md" ]; then
-  CODEX_NATIVE=0; CODEX_FOCUS_OVERRIDE=1
+# ignores prompts/codex.md; fall back to packet mode whenever custom prompt
+# sections (focus.md, criteria.md) or adversarial mode are active.
+[ -s "$SESSION/focus.md" ] && CODEX_OVERRIDE_REASONS="focus.md is non-empty"
+[ -s "$SESSION/criteria.md" ] && CODEX_OVERRIDE_REASONS="${CODEX_OVERRIDE_REASONS:+$CODEX_OVERRIDE_REASONS, }criteria.md is non-empty"
+if [ "$ADVERSARIAL" = 1 ]; then
+  CODEX_OVERRIDE_REASONS="${CODEX_OVERRIDE_REASONS:+$CODEX_OVERRIDE_REASONS, }ADVERSARIAL=1"
+elif [ -f "$SESSION/prompts/codex.md" ] && grep -Eq '^## Adversarial review mode[[:space:]]*$' "$SESSION/prompts/codex.md"; then
+  CODEX_OVERRIDE_REASONS="${CODEX_OVERRIDE_REASONS:+$CODEX_OVERRIDE_REASONS, }prompts/codex.md has adversarial section"
+fi
+if [ "$CODEX_NATIVE" = 1 ] && [ -n "$CODEX_OVERRIDE_REASONS" ]; then
+  CODEX_NATIVE=0
+else
+  CODEX_OVERRIDE_REASONS=""
 fi
 case $BASE_REF in *[\$\`\;\|\&\<\>\(\)]*|-*) echo "review-fanout.sh: refusing suspicious BASE_REF: $BASE_REF" >&2; exit 2 ;; esac
 # Settings: env var → repo .council/review-council.env → ~/.council/review-council.env → default.
 SETTINGS="$(dirname "$0")/settings.sh"
 [ -f "$SETTINGS" ] || { echo "review-fanout.sh: missing $SETTINGS" >&2; exit 2; }
 setting() { bash "$SETTINGS" get "$1"; }
+setting_source() { bash "$SETTINGS" source "$1"; }
+# Capture setting sources BEFORE assigning to variables whose names match
+# settings keys: if the caller exported an invalid value (which settings.sh
+# ignores as `default`), reassigning that exported variable name here would make
+# a later `setting_source` call see a valid `env` override instead of `default`.
+CLAUDE_EFFORT_SRC=$(setting_source CLAUDE_EFFORT)
+CODEX_EFFORT_SRC=$(setting_source CODEX_EFFORT)
+COPILOT_EFFORT_SRC=$(setting_source COPILOT_EFFORT)
+COPILOT_AUTO_TIER_SRC=$(setting_source COPILOT_AUTO_TIER)
+AGY_EFFORT_SRC=$(setting_source AGY_EFFORT)
 TIMEOUT=$(setting REVIEW_TIMEOUT)
 case $TIMEOUT in ''|*[!0-9]*|0) echo "review-fanout.sh: REVIEW_TIMEOUT must be a positive integer (got '$TIMEOUT')" >&2; exit 2 ;; esac
 CLAUDE_MODEL=$(setting CLAUDE_MODEL)
+CLAUDE_EFFORT=$(setting CLAUDE_EFFORT)
 CODEX_MODEL=$(setting CODEX_MODEL)
+CODEX_EFFORT=$(setting CODEX_EFFORT)
 COPILOT_MODEL=$(setting COPILOT_MODEL)
 COPILOT_EFFORT=$(setting COPILOT_EFFORT)
 COPILOT_AUTO_TIER=$(setting COPILOT_AUTO_TIER)
@@ -228,22 +263,28 @@ run_member() {
         # It reads the LIVE working tree while it runs, unlike the other members
         # who review the frozen packet; snapshot the tree before and after so a
         # change during the run is flagged rather than silently mixed in.
-        local cm=(); [ -n "$CODEX_MODEL" ] && cm=(-c "model=\"$CODEX_MODEL\"")
+        local cm=() ce=()
+        [ -n "$CODEX_MODEL" ] && cm=(-c "model=\"$CODEX_MODEL\"")
+        [ -n "$CODEX_EFFORT" ] && ce=(-c "model_reasoning_effort=\"$CODEX_EFFORT\"")
         tree_before=$(tree_sig)
         if [ "$MODE" = uncommitted ]; then
-          with_timeout codex review ${cm[@]+"${cm[@]}"} --uncommitted < /dev/null > "$RF" 2> "$LF"
+          with_timeout codex review ${cm[@]+"${cm[@]}"} ${ce[@]+"${ce[@]}"} --uncommitted < /dev/null > "$RF" 2> "$LF"
         elif [ -z "$BASE_REF" ]; then
           echo "review-fanout.sh: CODEX_NATIVE=1 with MODE=$MODE needs BASE_REF in target.env" > "$LF"; false
         else
-          with_timeout codex review ${cm[@]+"${cm[@]}"} --base "$BASE_REF" < /dev/null > "$RF" 2> "$LF"
+          with_timeout codex review ${cm[@]+"${cm[@]}"} ${ce[@]+"${ce[@]}"} --base "$BASE_REF" < /dev/null > "$RF" 2> "$LF"
         fi
         rc=$?; [ "$(tree_sig)" != "$tree_before" ] && tree_changed=1; (exit "$rc")
       else
-        # Packet-only review (e.g. a PR that is not checked out here, or focus.md override).
+        # Packet-only review (PR, dirty tree, redacted hunk, focus/criteria/adversarial override).
         : > "$LF"
-        [ "$CODEX_FOCUS_OVERRIDE" = 1 ] && echo "review-fanout.sh: CODEX_NATIVE=1 overridden to 0 (focus.md is non-empty)" >> "$LF"
-        local xm=(); [ -n "$CODEX_MODEL" ] && xm=(-m "$CODEX_MODEL")
-        with_timeout codex exec ${xm[@]+"${xm[@]}"} --skip-git-repo-check -s read-only --color never -o "$RF" - < "$PF" >> "$LF" 2>&1
+        [ -n "$CODEX_OVERRIDE_REASONS" ] && echo "review-fanout.sh: CODEX_NATIVE=1 overridden to 0 ($CODEX_OVERRIDE_REASONS)" >> "$LF"
+        local codex_eff=$CODEX_EFFORT
+        [ "$ADVERSARIAL" = 1 ] && [ "$CODEX_EFFORT_SRC" = default ] && codex_eff=high
+        local xm=() xe=()
+        [ -n "$CODEX_MODEL" ] && xm=(-m "$CODEX_MODEL")
+        [ -n "$codex_eff" ] && xe=(-c "model_reasoning_effort=\"$codex_eff\"")
+        with_timeout codex exec ${xm[@]+"${xm[@]}"} ${xe[@]+"${xe[@]}"} --skip-git-repo-check -s read-only --color never -o "$RF" - < "$PF" >> "$LF" 2>&1
       fi ;;
     claude)
       # Fresh process, no session memory. --restricted drops Bash/WebFetch and
@@ -253,8 +294,12 @@ run_member() {
       # text is extracted into $RF afterwards. --restricted does not ignore the
       # global config, where verbose=true turns the JSON into an event list, so
       # the single-result shape is pinned with --settings.
-      local clm=(); [ -n "$CLAUDE_MODEL" ] && clm=(--model "$CLAUDE_MODEL")
-      with_timeout claude -p ${clm[@]+"${clm[@]}"} --restricted --tools Read,Grep,Glob --strict-mcp-config \
+      local claude_eff=$CLAUDE_EFFORT
+      [ "$ADVERSARIAL" = 1 ] && [ "$CLAUDE_EFFORT_SRC" = default ] && claude_eff=high
+      local clm=() cle=()
+      [ -n "$CLAUDE_MODEL" ] && clm=(--model "$CLAUDE_MODEL")
+      [ -n "$claude_eff" ] && cle=(--effort "$claude_eff")
+      with_timeout claude -p ${clm[@]+"${clm[@]}"} ${cle[@]+"${cle[@]}"} --restricted --tools Read,Grep,Glob --strict-mcp-config \
         --settings '{"verbose":false}' --no-session-persistence --add-dir "$SESSION" --output-format json < "$PF" > "$LF.json" 2> "$LF" ;;
     copilot)
       # GitHub Copilot CLI, headless. --available-tools limits the model to
@@ -266,11 +311,16 @@ run_member() {
       # The router refuses --reasoning-effort, so effort is only sent for a pin;
       # --auto-tier (the router's own profile) is only sent with the router.
       # Empty COPILOT_MODEL = the CLI's own default: no model, tier, or effort flags.
+      local cop_tier=$COPILOT_AUTO_TIER cop_eff=$COPILOT_EFFORT
+      if [ "$ADVERSARIAL" = 1 ]; then
+        [ "$COPILOT_AUTO_TIER_SRC" = default ] && cop_tier=intelligence
+        [ "$COPILOT_EFFORT_SRC" = default ] && cop_eff=high
+      fi
       local tuning=()
       case $COPILOT_MODEL in
         "") ;;
-        fusion|auto) tuning=(--model "$COPILOT_MODEL" --auto-tier "$COPILOT_AUTO_TIER") ;;
-        *) tuning=(--model "$COPILOT_MODEL" --reasoning-effort "$COPILOT_EFFORT") ;;
+        fusion|auto) tuning=(--model "$COPILOT_MODEL" --auto-tier "$cop_tier") ;;
+        *) tuning=(--model "$COPILOT_MODEL" --reasoning-effort "$cop_eff") ;;
       esac
       # JSON output so the model id and Fusion's pick come from the CLI.
       with_timeout copilot -s --no-ask-user --no-custom-instructions --available-tools=view,grep,glob \
@@ -295,7 +345,7 @@ run_member() {
       # at AGY_EFFORT. If agy cannot list its models, try the first family anyway
       # (agy then reports the real problem); if it lists them and none match, do
       # not launch.
-      local order mrc avail disc_to rem=$TIMEOUT
+      local order mrc avail disc_to rem=$TIMEOUT agy_eff=$AGY_EFFORT
       agy_model=$AGY_MODEL; agy_how="pinned"
       if [ "$AGY_MODEL" = auto ]; then
         agy_model=""; agy_how="agy default"
@@ -311,7 +361,13 @@ run_member() {
           elif [ "$mrc" -eq 0 ] && [ -n "$avail" ]; then
             # shellcheck disable=SC2086  # order is validated: families, commas, spaces
             if agy_model=$(printf '%s\n' "$avail" | agy_pick "$AGY_EFFORT" $order); then
-              agy_how="first available of AGY_MODEL_ORDER"
+              if [ "$ADVERSARIAL" = 1 ] && [ "$AGY_EFFORT_SRC" = default ] \
+                 && printf '%s\n' "$avail" | agy_pick xhigh "$agy_model" >/dev/null; then
+                agy_eff=xhigh
+                agy_how="first available of AGY_MODEL_ORDER, adversarial"
+              else
+                agy_how="first available of AGY_MODEL_ORDER"
+              fi
             else
               agy_go=1; agy_model=""
               { echo "review-fanout.sh: no AGY_MODEL_ORDER family ($AGY_MODEL_ORDER) is offered at effort $AGY_EFFORT. agy offers:"
@@ -325,8 +381,8 @@ run_member() {
           fi
         fi
       fi
-      [ "$agy_go" -eq 0 ] && echo "review-fanout.sh: antigravity model: ${agy_model:-agy default} ($agy_how)" >> "$LF"
-      local agm=(); [ -n "$agy_model" ] && agm=(--model "$agy_model" --effort "$AGY_EFFORT")
+      [ "$agy_go" -eq 0 ] && echo "review-fanout.sh: antigravity model: ${agy_model:-agy default}/$agy_eff ($agy_how)" >> "$LF"
+      local agm=(); [ -n "$agy_model" ] && agm=(--model "$agy_model" --effort "$agy_eff")
       # Session settings replace the persisted permissions arrays rather than
       # appending, so the user's own deny entries are merged in, not dropped.
       # agy accepts --settings "" silently, so never launch without the rules.
@@ -354,7 +410,7 @@ run_member() {
       # surface its status and any denied actions instead of a bare "empty reply".
       agy_status=""
       if [ -s "$LF.json" ]; then agy_status=$(agy_reply "$LF.json" "$RF" 2>> "$LF") || agy_status=""; fi
-      if [ -n "$agy_model" ]; then model="$agy_model/$AGY_EFFORT ($agy_how)"
+      if [ -n "$agy_model" ]; then model="$agy_model/$agy_eff ($agy_how)"
       elif [ "$agy_go" -ne 0 ]; then model="not launched"
       else model=$(perl -MJSON::PP -e 'local $/; my $d=eval{decode_json(<STDIN>)}||{}; print $d->{model}//""' < "$HOME/.gemini/antigravity-cli/settings.json" 2>/dev/null); model="${model:-unknown} (agy default)"; fi ;;
   esac
