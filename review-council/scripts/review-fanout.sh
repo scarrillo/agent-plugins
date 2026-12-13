@@ -30,6 +30,7 @@ set -u
 # ${arr[@]+"${arr[@]}"} because a plain "${arr[@]}" on an empty array is an
 # unbound-variable error there.
 
+case "${1:-}" in --help|-h) echo "usage: review-fanout.sh [--adversarial] <session-dir> <member>..."; exit 0 ;; esac
 CLI_ADVERSARIAL=""
 if [ "${1:-}" = "--adversarial" ]; then
   CLI_ADVERSARIAL=1

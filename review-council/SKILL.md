@@ -1,7 +1,7 @@
 ---
 name: review-council
 description: "Fresh-context code review by the AI coding agent CLIs installed on this machine (codex, claude, copilot, antigravity). The lead — whichever CLI you are talking to — picks a target (uncommitted changes, unpushed local commits, this branch vs. remote main, or an open PR number), builds a review packet, invokes every member in parallel as a separate process with no memory of this conversation (like `/codex:review --background`, but for every agent), then verifies each finding against the code, summarizes, and proposes next steps. Review only — never fixes code, never changes git state, never posts to GitHub. Trigger words: review council, council review, fresh-eyes review, independent review, ask codex and claude and copilot to review, second-opinion review, review PR #N with the council, review my uncommitted changes, review this branch against main."
-argument-hint: '[uncommitted|unpushed|branch|pr <N>|settings] [--base <ref>] [--criteria [path]] [--adversarial] [--wait|--background] [just <members>] [focus text]'
+argument-hint: '[uncommitted|unpushed|branch|pr <N>|settings|help|--help] [--base <ref>] [--criteria [path]] [--adversarial] [--wait|--background] [just <members>] [focus text]'
 ---
 
 # Review Council
@@ -14,7 +14,9 @@ SELF's own CLI **is** a member: a `claude -p` / `codex review` process has no ac
 
 ## Protocol
 
-**0. Parse.** From the slash-command arguments (`$ARGUMENTS`) or the user's message, all optional: a target (`uncommitted`, `unpushed` (alias `local`), `branch`, `pr 123` / `#123` / a PR URL), `--base <ref>`, `--criteria [<path>]` (opt-in only: never load criteria unless explicitly requested on this run), `--adversarial` (opt-in only: never enable unless explicitly requested on this run), `--wait` / `--background`, member names ("just codex"), focus text ("focus on concurrency"), and per-run setting overrides ("copilot at intelligence", "pin copilot to gpt-5.6-sol", "timeout 20 minutes") — see **Settings**. If the message is about settings themselves ("review council settings", "always run in background", "default copilot to intelligence"), go to **Settings** instead of running a review. SELF = the product you run in (Claude Code → `claude`, Codex → `codex`, Copilot CLI → `copilot`, Antigravity → `antigravity`). `$SKILL_DIR` = the directory containing this file.
+**Fast path (`--help` / `help` / `-h` / `?` / "review council options"):** Run **one** sandboxed command — `bash "$SKILL_DIR/scripts/help.sh"` — output its stdout **verbatim as your entire reply**, and stop immediately. Do NOT probe CLI `--version`s, run `git fetch`, inspect files, or add commentary.
+
+**0. Parse.** From `$ARGUMENTS` or the user's message, all optional: a target (`uncommitted`, `unpushed` (alias `local`), `branch`, `pr 123` / `#123` / PR URL), `--base <ref>`, `--criteria [<path>]` and `--adversarial` (both strictly opt-in: never enable unless explicitly requested on this run), `--wait` / `--background`, member names ("just codex"), focus text ("focus on concurrency"), and per-run setting overrides ("copilot at intelligence", "pin copilot to gpt-5.6-sol", "timeout 20 minutes") — see **Settings**. For settings requests ("review council settings", "always run in background", "default copilot to intelligence"), go to **Settings** instead of running a review. SELF = the product you run in (Claude Code → `claude`, Codex → `codex`, Copilot CLI → `copilot`, Antigravity → `antigravity`). `$SKILL_DIR` = the directory containing this file.
 
 **1. Detect members.** Every CLI in the table below whose binary exists (`command -v`) and answers `--version` within ~15s. Include SELF. Each member at most once (`review-fanout.sh` refuses duplicates). If the user named members, use only those; otherwise if the `MEMBERS` setting is non-empty, use that list (minus anything not installed). If none are available, say so and stop — never substitute your own review for the council's and never fake a member.
 
@@ -40,7 +42,7 @@ Resolve it with the commands in **Targets** below. For `pr <N>`, inspect `state`
 - `target.env` — `MODE=uncommitted|unpushed|branch|pr`, `BASE_REF=…`, `CODEX_NATIVE=0|1`, `ADVERSARIAL=0|1` (`1` only when `--adversarial` was explicitly passed; plain `KEY=value` lines, never sourced).
 - `prompts/<member>.md` — one per member, from the template below. Write them in a loop over the member names (quote nothing that should split; in zsh an unquoted `$MEMBERS` is one word), then check that `ls "$SESSION/prompts"` lists exactly the members. `review-fanout.sh` refuses to start if any named member lacks a prompt.
 
-**4. Size → wait or background.** Count changed files (`--stat`). If `--wait` or `--background` was given, don't ask. Else if the `RUN_MODE` setting is `wait` or `background`, use it without asking. Otherwise (`ask`) recommend **Wait** only for a clearly tiny change (1–2 files, no untracked directories) and **Background** in every other case, then `AskUserQuestion` once with the recommended option first and suffixed `(Recommended)`.
+**4. Size → wait or background.** Count changed files (`--stat`). If `--wait` or `--background` was given, don't ask. Else if `RUN_MODE` is `wait` or `background`, use it without asking. Otherwise (`ask`) recommend **Wait** only for a tiny change (1–2 files, no untracked directories) and **Background** in every other case, then `AskUserQuestion` once with the recommended option first and suffixed `(Recommended)`.
 
 **5. Fan out.** From the project directory:
 
@@ -198,13 +200,13 @@ Persistent defaults live in plain `KEY=value` files, read as data by `scripts/se
 | `COPILOT_EFFORT` | `medium` | `--reasoning-effort`, sent only for a pinned copilot model |
 | `AGY_MODEL` | `auto` | `auto` = first `AGY_MODEL_ORDER` family offered by `agy models` at `AGY_EFFORT`; a family name pins it; empty = agy's default. Effort suffixes (`-high`) are rejected |
 | `AGY_MODEL_ORDER` | `gemini-4-neon, gemini-4-carbon, gemini-3.8-flash` | families `AGY_MODEL=auto` tries, in order; effort suffixes are rejected |
-| `AGY_EFFORT` | `high` | antigravity `--effort`: low, medium, high, xhigh, max. Not every family has every level (`gemini-4-carbon` stops at `high`); agy refuses an unsupported one |
+| `AGY_EFFORT` | `high` | antigravity `--effort`: low, medium, high, xhigh, max. Not every family offers every level (`gemini-4-carbon` stops at `high`); agy rejects unsupported ones |
 
-Commands (`$SKILL_DIR/scripts/settings.sh`): `show` (effective values + source), `get KEY`, `source KEY`, `set KEY VALUE [--repo]`, `unset KEY [--repo]`, `path [--repo]`. Values are validated at every layer; invalid values are ignored with a warning. `REVIEW_TIMEOUT` must be a positive integer.
+Commands (`$SKILL_DIR/scripts/settings.sh`): `show` (effective values + source), `get KEY`, `source KEY`, `overrides`, `set KEY VALUE [--repo]`, `unset KEY [--repo]`, `path [--repo]`. Values are validated at every layer; invalid values are ignored with a warning.
 
 **Lead flow for settings requests.**
-- "review council settings" / "show settings" → run `settings.sh show` and present the table. If the user wants changes but didn't say which, `AskUserQuestion` with the keys that matter most (run mode, members, Copilot tier/model) and apply the answers with `set`.
-- A specific ask ("always run in background", "default copilot to intelligence", "default members codex and copilot") → one `set` per key, then show the resulting line. Use `--repo` only when the user says the default is for this repo/project; mention that the repo file is tracked in git.
+- "review council settings" / "show settings" → run `settings.sh show` and present the table. If the user wants changes without naming keys, `AskUserQuestion` with the top keys (run mode, members, Copilot tier/model) and apply with `set`.
+- A specific ask ("always run in background", "default copilot to intelligence") → one `set` per key, then show the resulting line. Use `--repo` only when requested for this repo/project; mention that the repo file is tracked in git.
 - A per-run phrase inside a review request ("copilot at intelligence this time") → environment override on the fan-out command only; do not write a file.
 - Never silently change a persisted setting as a side effect of a review.
 
