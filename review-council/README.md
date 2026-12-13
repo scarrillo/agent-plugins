@@ -12,11 +12,12 @@ A cross-agent skill built to the [agentskills.io](https://agentskills.io) spec. 
 /review-council branch just codex, antigravity   focus on error handling
 /review-council pr 59 --criteria --adversarial --background
 /review-council settings
+/review-council --help
 ```
 
 ### Full Options 
 ```
-/review-council [uncommitted|unpushed|branch|pr <N>|settings] [--base <ref>] [--criteria [path]] [--adversarial] [--wait|--background] [just <members>] [focus text]
+/review-council [uncommitted|unpushed|branch|pr <N>|settings|help|--help] [--base <ref>] [--criteria [path]] [--adversarial] [--wait|--background] [just <members>] [focus text]
 ```
 
 ### Explicit Per-Run Options (`--criteria`, `--adversarial`)

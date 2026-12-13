@@ -335,6 +335,9 @@ while [ $# -gt 0 ]; do
           echo "criteria.sh: invalid --repo '$pr_repo' (expected owner/repo)" >&2; exit 2 ;;
       esac
       shift 2 ;;
+    --help|-h)
+      echo "usage: criteria.sh [--base <ref> | --pr <N|url> [--repo <owner/repo>]] [path]"
+      exit 0 ;;
     --*)
       usage_err ;;
     *)
