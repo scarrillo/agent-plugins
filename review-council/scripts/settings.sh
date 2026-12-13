@@ -9,6 +9,7 @@
 #
 # usage: settings.sh show                 table of effective values and where each came from
 #        settings.sh get KEY              print the effective value
+#        settings.sh source KEY           print where KEY came from (env|repo|home|default)
 #        settings.sh set KEY VALUE [--repo]   write to the home file (or the repo file)
 #        settings.sh unset KEY [--repo]   remove a key from the home (or repo) file
 #        settings.sh path [--repo]        print the file path
@@ -95,6 +96,9 @@ case $cmd in
   get)
     known_key "${1:-}" || { echo "settings.sh: unknown key '${1:-}'" >&2; exit 2; }
     effective "$1" | cut -f1 ;;
+  source)
+    known_key "${1:-}" || { echo "settings.sh: unknown key '${1:-}'" >&2; exit 2; }
+    effective "$1" | cut -f2 ;;
   set|unset)
     k=${1:-}; known_key "$k" || { echo "settings.sh: unknown key '$k'" >&2; exit 2; }
     if [ "$cmd" = set ]; then [ $# -ge 2 ] || { echo "usage: settings.sh set KEY VALUE [--repo]" >&2; exit 2; }; v=$2; shift 2; validate "$k" "$v" || exit 2
@@ -103,5 +107,5 @@ case $cmd in
     write_key "$cmd" "$k" "$v" "$f" || { echo "settings.sh: could not write $f" >&2; exit 1; }
     if [ "$cmd" = set ]; then echo "set $k=$v in $f"; else echo "unset $k in $f"; fi ;;
   path) f=$HOME_FILE; [ "${1:-}" = --repo ] && f=$REPO_FILE; echo "$f" ;;
-  *) echo "usage: settings.sh show | get KEY | set KEY VALUE [--repo] | unset KEY [--repo] | path [--repo]" >&2; exit 2 ;;
+  *) echo "usage: settings.sh show | get KEY | source KEY | set KEY VALUE [--repo] | unset KEY [--repo] | path [--repo]" >&2; exit 2 ;;
 esac
