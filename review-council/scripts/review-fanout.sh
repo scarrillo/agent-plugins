@@ -55,7 +55,11 @@ CODEX_OVERRIDE_REASONS=""
 # sections (focus.md, criteria.md) or adversarial mode are active.
 [ -s "$SESSION/focus.md" ] && CODEX_OVERRIDE_REASONS="focus.md is non-empty"
 [ -s "$SESSION/criteria.md" ] && CODEX_OVERRIDE_REASONS="${CODEX_OVERRIDE_REASONS:+$CODEX_OVERRIDE_REASONS, }criteria.md is non-empty"
-[ "$ADVERSARIAL" = 1 ] && CODEX_OVERRIDE_REASONS="${CODEX_OVERRIDE_REASONS:+$CODEX_OVERRIDE_REASONS, }ADVERSARIAL=1"
+if [ "$ADVERSARIAL" = 1 ]; then
+  CODEX_OVERRIDE_REASONS="${CODEX_OVERRIDE_REASONS:+$CODEX_OVERRIDE_REASONS, }ADVERSARIAL=1"
+elif [ -f "$SESSION/prompts/codex.md" ] && grep -Eq '^## Adversarial review mode[[:space:]]*$' "$SESSION/prompts/codex.md"; then
+  CODEX_OVERRIDE_REASONS="${CODEX_OVERRIDE_REASONS:+$CODEX_OVERRIDE_REASONS, }prompts/codex.md has adversarial section"
+fi
 if [ "$CODEX_NATIVE" = 1 ] && [ -n "$CODEX_OVERRIDE_REASONS" ]; then
   CODEX_NATIVE=0
 else
