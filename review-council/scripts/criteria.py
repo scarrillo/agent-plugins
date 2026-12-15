@@ -13,6 +13,9 @@ import subprocess
 import sys
 
 sys.dont_write_bytecode = True
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
 
 HERE = Path(__file__).resolve().parent
 DEFAULTS = HERE.parent / "rules" / "default-review-rules.md"

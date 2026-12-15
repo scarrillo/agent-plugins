@@ -21,6 +21,9 @@ import sys
 import time
 
 sys.dont_write_bytecode = True
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
 
 OWNER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*$")
 REPO_RE = re.compile(r"^[A-Za-z0-9._-]+$")

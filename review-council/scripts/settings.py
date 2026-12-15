@@ -18,6 +18,9 @@ import tempfile
 import time
 
 sys.dont_write_bytecode = True
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
 
 # (key, default, allowed_regex, description)
 SPEC: tuple[tuple[str, str, str, str], ...] = (
