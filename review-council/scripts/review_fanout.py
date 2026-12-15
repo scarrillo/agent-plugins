@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -25,6 +26,7 @@ import settings  # noqa: E402
 
 USAGE = "usage: review_fanout.py [--adversarial] <session-dir> <member>..."
 SUSPICIOUS_BASE_RE = re.compile(r"[\$`;|&<>()]")
+MEMBER_NAME_RE = re.compile(r"^[a-z0-9_-]+$")
 AGY_DEFAULT_DENY = (
     "command(*)",
     "unsandboxed(*)",
@@ -39,6 +41,13 @@ AGY_DEFAULT_DENY = (
 def die(msg: str, code: int = 2) -> "None":
     print(msg, file=sys.stderr)
     sys.exit(code)
+
+
+def safe_is_dir(path: Path) -> bool:
+    try:
+        return path.is_dir()
+    except OSError:
+        return False
 
 
 def read_target_env(path: Path) -> dict[str, str]:
@@ -102,28 +111,29 @@ def parse_copilot_reply(jsonl_path: Path, reply_path: Path, problem_path: Path, 
     untrusted = False
     events = 0
 
-    for line in jsonl_path.read_text(encoding="utf-8", errors="replace").splitlines():
-        if not line.strip():
-            continue
-        try:
-            ev = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(ev, dict):
-            continue
-        events += 1
-        raw_d = ev.get("data")
-        d = raw_d if isinstance(raw_d, dict) else {}
-        ev_type = str(ev.get("type") or "")
-        if ev_type == "assistant.message":
-            msgs.append(d)
-        elif ev_type == "session.auto_mode_resolved":
-            picked = str(d["chosenModel"]) if d.get("chosenModel") is not None else None
-            tier = str(d["autoTier"]) if d.get("autoTier") is not None else None
-        elif ev_type == "session.error":
-            err = d
-        elif ev_type == "session.warning" and str(d.get("warningType") or "") == "folder_not_trusted":
-            untrusted = True
+    with jsonl_path.open("r", encoding="utf-8", errors="replace", newline="\n") as jfh:
+        for line in jfh:
+            if not line.strip():
+                continue
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(ev, dict):
+                continue
+            events += 1
+            raw_d = ev.get("data")
+            d = raw_d if isinstance(raw_d, dict) else {}
+            ev_type = str(ev.get("type") or "")
+            if ev_type == "assistant.message":
+                msgs.append(d)
+            elif ev_type == "session.auto_mode_resolved":
+                picked = str(d["chosenModel"]) if d.get("chosenModel") is not None else None
+                tier = str(d["autoTier"]) if d.get("autoTier") is not None else None
+            elif ev_type == "session.error":
+                err = d
+            elif ev_type == "session.warning" and str(d.get("warningType") or "") == "folder_not_trusted":
+                untrusted = True
 
     finals = [m for m in msgs if str(m.get("phase") or "") == "final_answer"]
     chosen_msgs = finals if finals else msgs
@@ -187,14 +197,22 @@ def agy_deny_settings() -> str:
     theirs: list[str] = []
     settings_path = Path.home() / ".gemini" / "antigravity-cli" / "settings.json"
     try:
-        if settings_path.is_file():
-            data = json.loads(settings_path.read_text(encoding="utf-8", errors="replace"))
-            if isinstance(data, dict):
-                perms = data.get("permissions")
-                if isinstance(perms, dict) and isinstance(perms.get("deny"), list):
-                    theirs = [str(x) for x in perms["deny"] if isinstance(x, str)]
-    except (OSError, ValueError):
-        pass
+        has_settings = settings_path.is_file()
+    except OSError:
+        has_settings = False
+    if has_settings:
+        data = json.loads(settings_path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("settings.json root must be a JSON object")
+        perms = data.get("permissions")
+        if perms is not None:
+            if not isinstance(perms, dict):
+                raise ValueError("settings.json permissions must be an object")
+            deny_raw = perms.get("deny")
+            if deny_raw is not None:
+                if not isinstance(deny_raw, list) or not all(isinstance(x, str) for x in deny_raw):
+                    raise ValueError("settings.json permissions.deny must be a list of strings")
+                theirs = list(deny_raw)
     seen: set[str] = set()
     merged: list[str] = []
     for item in (*AGY_DEFAULT_DENY, *theirs):
@@ -223,22 +241,56 @@ def tree_sig() -> str:
         ["git", "status", "--porcelain", "--untracked-files=all"],
         ["git", "diff", "HEAD"],
     ):
-        res = subprocess.run(cmd, capture_output=True, check=False)
-        h.update(res.stdout)
-    untracked = subprocess.run(
-        ["git", "ls-files", "--others", "--exclude-standard", "-z"],
-        capture_output=True,
-        check=False,
-    )
-    for raw_rel in untracked.stdout.split(b"\0"):
+        try:
+            with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+                if proc.stdout is not None:
+                    while True:
+                        chunk = proc.stdout.read(65536)
+                        if not chunk:
+                            break
+                        h.update(chunk)
+        except OSError:
+            pass
+    try:
+        untracked = subprocess.run(
+            ["git", "ls-files", "--others", "--exclude-standard", "-z"],
+            capture_output=True,
+            check=False,
+        )
+        untracked_paths = untracked.stdout.split(b"\0")
+    except OSError:
+        untracked_paths = []
+    for raw_rel in untracked_paths:
         if not raw_rel:
             continue
         h.update(raw_rel)
+        h.update(b"\0")
         try:
-            h.update(Path(os.fsdecode(raw_rel)).read_bytes())
+            rel_path = Path(os.fsdecode(raw_rel))
+            st = os.lstat(rel_path)
+            if stat.S_ISREG(st.st_mode):
+                with rel_path.open("rb") as ufh:
+                    while True:
+                        chunk = ufh.read(65536)
+                        if not chunk:
+                            break
+                        h.update(chunk)
+            elif stat.S_ISLNK(st.st_mode):
+                h.update(os.fsencode(os.readlink(rel_path)))
         except OSError:
             pass
+        h.update(b"\0")
     return h.hexdigest()
+
+
+def _pgid_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
 
 
 class ProcessRunner:
@@ -260,17 +312,20 @@ class ProcessRunner:
                 pass
 
     def _terminate_pgid(self, proc: subprocess.Popen[bytes], grace_sec: float) -> None:
+        pgid = proc.pid
         try:
-            os.killpg(proc.pid, signal.SIGTERM)
+            os.killpg(pgid, signal.SIGTERM)
         except ProcessLookupError:
+            proc.poll()
             return
         deadline = time.monotonic() + grace_sec
         while time.monotonic() < deadline:
-            if proc.poll() is not None:
+            proc.poll()
+            if not _pgid_alive(pgid):
                 return
             time.sleep(0.05)
         try:
-            os.killpg(proc.pid, signal.SIGKILL)
+            os.killpg(pgid, signal.SIGKILL)
         except ProcessLookupError:
             pass
         proc.wait()
@@ -284,6 +339,7 @@ class ProcessRunner:
         append_stderr: bool = False,
         stdin_path: Path | None = None,
         capture_stdout: bool = False,
+        merge_stdout_to_stderr: bool = False,
     ) -> tuple[int, str]:
         if self.cancel_event.is_set():
             return 143, ""
@@ -291,6 +347,7 @@ class ProcessRunner:
         in_fh = None
         out_fh = None
         err_fh = None
+        proc: subprocess.Popen[bytes] | None = None
         try:
             in_fh = stdin_path.open("rb") if stdin_path is not None else open(os.devnull, "rb")
             if stdout_path is not None:
@@ -299,15 +356,23 @@ class ProcessRunner:
             if stderr_path is not None:
                 err_fh = stderr_path.open(err_mode)
 
+            stdout_target: object
+            if capture_stdout:
+                stdout_target = subprocess.PIPE
+            elif merge_stdout_to_stderr and err_fh is not None:
+                stdout_target = err_fh
+            else:
+                stdout_target = out_fh or subprocess.DEVNULL
+
             try:
                 proc = subprocess.Popen(
                     cmd,
                     stdin=in_fh,
-                    stdout=subprocess.PIPE if capture_stdout else (out_fh or subprocess.DEVNULL),
+                    stdout=stdout_target,
                     stderr=err_fh or subprocess.DEVNULL,
                     start_new_session=True,
                 )
-            except OSError as exc:
+            except (OSError, ValueError) as exc:
                 if err_fh is not None:
                     err_fh.write(f"cannot exec {cmd[0]}: {exc}\n".encode("utf-8", errors="replace"))
                     err_fh.flush()
@@ -341,11 +406,11 @@ class ProcessRunner:
             timed_out = False
             cancelled = False
             while True:
-                if proc.poll() is not None:
-                    break
                 if self.cancel_event.is_set():
                     cancelled = True
                     self._terminate_pgid(proc, 1.0)
+                    break
+                if proc.poll() is not None:
                     break
                 if time.monotonic() >= deadline:
                     timed_out = True
@@ -353,11 +418,15 @@ class ProcessRunner:
                     break
                 time.sleep(0.05)
 
+            if not cancelled and self.cancel_event.is_set():
+                cancelled = True
+                self._terminate_pgid(proc, 1.0)
+
             proc.wait()
-            if reader_thread is not None:
-                reader_thread.join(timeout=1.0)
             with self._lock:
                 self._active_pgids.discard(proc.pid)
+            if reader_thread is not None:
+                reader_thread.join(timeout=1.0)
 
             out_str = b"".join(captured_chunks).decode("utf-8", errors="replace")
             if cancelled:
@@ -369,6 +438,11 @@ class ProcessRunner:
                 rc = 128 + (-rc)
             return rc, out_str
         finally:
+            if proc is not None and proc.stdout is not None:
+                try:
+                    proc.stdout.close()
+                except OSError:
+                    pass
             for fh in (in_fh, out_fh, err_fh):
                 if fh is not None:
                     try:
@@ -388,7 +462,7 @@ def main(argv: list[str]) -> int:
         cli_adversarial = "1"
         idx += 1
 
-    if idx >= len(argv) or not argv[idx] or not Path(argv[idx]).is_dir():
+    if idx >= len(argv) or not argv[idx] or not safe_is_dir(Path(argv[idx])):
         die(USAGE)
     session = Path(argv[idx])
     members = argv[idx + 1 :]
@@ -449,6 +523,10 @@ def main(argv: list[str]) -> int:
     agy_model_cfg, _ = resolved["AGY_MODEL"]
     agy_model_order, _ = resolved["AGY_MODEL_ORDER"]
     agy_effort_cfg, agy_effort_src = resolved["AGY_EFFORT"]
+
+    bad_members = [m for m in members if not MEMBER_NAME_RE.fullmatch(m)]
+    if bad_members:
+        die(f"review_fanout.py: invalid member name(s): {' '.join(bad_members)}")
 
     dups = sorted({m for m in members if members.count(m) > 1})
     if dups:
@@ -542,18 +620,15 @@ def main(argv: list[str]) -> int:
                 if eff:
                     cmd.extend(["-c", f'model_reasoning_effort="{eff}"'])
                 cmd.extend(["--skip-git-repo-check", "-s", "read-only", "--color", "never", "-o", str(rf), "-"])
-                # Merge stdout+stderr into lf (packet codex writes reply directly via `-o rf`).
-                rc, out_txt = runner.run(
+                # Stream stdout+stderr directly into lf (packet codex writes reply directly via `-o rf`).
+                rc, _ = runner.run(
                     cmd,
                     timeout_sec,
                     stderr_path=lf,
                     append_stderr=True,
                     stdin_path=pf,
-                    capture_stdout=True,
+                    merge_stdout_to_stderr=True,
                 )
-                if out_txt:
-                    with lf.open("a", encoding="utf-8") as lfh:
-                        lfh.write(out_txt)
 
         elif m == "claude":
             eff = "high" if (is_adversarial and claude_effort_src == "default") else claude_effort
@@ -753,19 +828,27 @@ def main(argv: list[str]) -> int:
     threads = [threading.Thread(target=run_member, args=(m,)) for m in members]
 
     cancelled_by_signal = False
+    cancel_dispatched = False
 
     def _on_signal(_signum: int, _frame: object) -> None:
         nonlocal cancelled_by_signal
         cancelled_by_signal = True
-        runner.cancel_all()
 
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, _on_signal)
 
     for t in threads:
         t.start()
-    for t in threads:
-        t.join()
+    while any(t.is_alive() for t in threads):
+        if cancelled_by_signal and not cancel_dispatched:
+            cancel_dispatched = True
+            runner.cancel_all()
+        for t in threads:
+            t.join(timeout=0.05)
+            if cancelled_by_signal and not cancel_dispatched:
+                break
+    if cancelled_by_signal and not cancel_dispatched:
+        runner.cancel_all()
 
     if cancelled_by_signal:
         print(f"review-council: cancelled — {status_path}")

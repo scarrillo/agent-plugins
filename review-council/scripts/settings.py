@@ -157,15 +157,6 @@ def write_key(mode: str, key: str, value: str, target: Path) -> bool:
     tmp_path: Path | None = None
 
     def _cleanup_on_signal(_signum: int, _frame: object) -> None:
-        if tmp_path is not None:
-            try:
-                tmp_path.unlink()
-            except OSError:
-                pass
-        try:
-            lock_dir.rmdir()
-        except OSError:
-            pass
         sys.exit(130)
 
     prev_handlers = {}
@@ -174,39 +165,39 @@ def write_key(mode: str, key: str, value: str, target: Path) -> bool:
 
     try:
         try:
-            lines = target.read_text(encoding="utf-8").splitlines(keepends=True)
+            raw_lines = target.read_bytes().splitlines(keepends=True)
         except OSError:
             print(f"settings.py: could not read {target}", file=sys.stderr)
             return False
 
-        key_re = re.compile(rf"^[ \t]*{re.escape(key)}=")
-        kept = [ln for ln in lines if not key_re.match(ln)]
-        if kept and not kept[-1].endswith("\n"):
-            kept[-1] += "\n"
+        key_re = re.compile(rb"^[ \t]*" + re.escape(key.encode("utf-8")) + rb"=")
+        kept = [ln for ln in raw_lines if not key_re.match(ln)]
+        if kept and not kept[-1].endswith(b"\n"):
+            kept[-1] += b"\n"
         if mode == "set":
-            kept.append(f"{key}={value}\n")
+            kept.append(f"{key}={value}\n".encode("utf-8"))
 
         fd, raw_tmp = tempfile.mkstemp(dir=str(target.parent), prefix=".settings-")
         tmp_path = Path(raw_tmp)
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        with os.fdopen(fd, "wb") as fh:
             fh.writelines(kept)
         os.replace(str(tmp_path), str(target))
         tmp_path = None
         return True
     except OSError:
+        return False
+    finally:
         if tmp_path is not None:
             try:
                 tmp_path.unlink()
             except OSError:
                 pass
-        return False
-    finally:
-        for sig, handler in prev_handlers.items():
-            signal.signal(sig, handler)
         try:
             lock_dir.rmdir()
         except OSError:
             pass
+        for sig, handler in prev_handlers.items():
+            signal.signal(sig, handler)
 
 
 def main(argv: list[str]) -> int:

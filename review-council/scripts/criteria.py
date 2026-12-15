@@ -26,6 +26,20 @@ def die(msg: str, code: int = 2) -> "None":
     sys.exit(code)
 
 
+def run_text(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, check=False)
+    except OSError:
+        return subprocess.CompletedProcess(cmd, 127, "", "")
+
+
+def run_bytes(cmd: list[str]) -> subprocess.CompletedProcess[bytes]:
+    try:
+        return subprocess.run(cmd, capture_output=True, check=False)
+    except OSError:
+        return subprocess.CompletedProcess(cmd, 127, b"", b"")
+
+
 def parse_criteria_stream(raw_text: str, label: str) -> tuple[str, str]:
     """Parse optional YAML frontmatter `mode` and return (mode, stripped_body)."""
     lines = [ln.rstrip("\r") for ln in raw_text.split("\n")]
@@ -139,12 +153,7 @@ def resolve_from_git_commit(commit: str, prefix: str, defaults_text: str) -> Non
         cur = cand
         hop = 0
         while True:
-            ls_res = subprocess.run(
-                ["git", "ls-tree", "--full-tree", commit, "--", cur],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
+            ls_res = run_text(["git", "ls-tree", "--full-tree", commit, "--", cur])
             first_line = ls_res.stdout.splitlines()[0] if (ls_res.returncode == 0 and ls_res.stdout) else ""
             if not first_line:
                 if hop > 0:
@@ -156,19 +165,10 @@ def resolve_from_git_commit(commit: str, prefix: str, defaults_text: str) -> Non
                 die(f"criteria.py: malformed git ls-tree output for {prefix}:{cur}")
             emode, etype, esha = parts[0], parts[1], parts[2]
             if etype == "blob" and emode in ("100644", "100755"):
-                sz_res = subprocess.run(
-                    ["git", "cat-file", "-s", esha],
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                )
+                sz_res = run_text(["git", "cat-file", "-s", esha])
                 size = int(sz_res.stdout.strip()) if (sz_res.returncode == 0 and sz_res.stdout.strip().isdigit()) else 0
                 if size > 0:
-                    blob_res = subprocess.run(
-                        ["git", "cat-file", "blob", esha],
-                        capture_output=True,
-                        check=False,
-                    )
+                    blob_res = run_bytes(["git", "cat-file", "blob", esha])
                     if blob_res.returncode != 0:
                         die(f"criteria.py: could not read {prefix}:{cur}")
                     emit_merged_bytes(blob_res.stdout, f"{prefix}:{cand}", "append", defaults_text)
@@ -178,12 +178,7 @@ def resolve_from_git_commit(commit: str, prefix: str, defaults_text: str) -> Non
                 hop += 1
                 if hop > 4:
                     die(f"criteria.py: symlink loop resolving {prefix}:{cand}")
-                tgt_res = subprocess.run(
-                    ["git", "cat-file", "blob", esha],
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                )
+                tgt_res = run_text(["git", "cat-file", "blob", esha])
                 if tgt_res.returncode != 0:
                     die(f"criteria.py: could not read symlink {prefix}:{cur}")
                 resolved = resolve_rel_target(cur, tgt_res.stdout)
@@ -227,12 +222,7 @@ def lookup_github_path(host: str, owner_repo: str, root_tree_json: str, rel_path
         emode, etype, _, esha = found
         if emode != "040000" or etype != "tree":
             return None
-        res = subprocess.run(
-            ["gh", "api", "--hostname", host, f"repos/{owner_repo}/git/trees/{esha}"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        res = run_text(["gh", "api", "--hostname", host, f"repos/{owner_repo}/git/trees/{esha}"])
         if res.returncode != 0:
             die(f"criteria.py: failed fetching tree {owner_repo}@{esha}")
         cur_tree = res.stdout
@@ -244,7 +234,7 @@ def resolve_from_github_pr(pr_ref: str, pr_repo: str, defaults_text: str) -> Non
     if pr_repo:
         cmd.extend(["--repo", pr_repo])
     cmd.extend(["--json", "baseRefOid,url"])
-    pr_res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    pr_res = run_text(cmd)
     if pr_res.returncode != 0:
         die(f"criteria.py: failed to query PR '{pr_ref}' via gh")
 
@@ -262,21 +252,12 @@ def resolve_from_github_pr(pr_ref: str, pr_repo: str, defaults_text: str) -> Non
         die(f"criteria.py: could not parse baseRefOid/url for PR '{pr_ref}'")
     gh_host, owner_repo = url_m.group(1), url_m.group(2)
 
-    local_chk = subprocess.run(
-        ["git", "rev-parse", "--verify", f"{base_sha}^{{commit}}"],
-        capture_output=True,
-        check=False,
-    )
+    local_chk = run_bytes(["git", "rev-parse", "--verify", f"{base_sha}^{{commit}}"])
     if local_chk.returncode == 0:
         resolve_from_git_commit(base_sha, f"{owner_repo}@{base_sha}", defaults_text)
         return
 
-    tree_res = subprocess.run(
-        ["gh", "api", "--hostname", gh_host, f"repos/{owner_repo}/git/trees/{base_sha}"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    tree_res = run_text(["gh", "api", "--hostname", gh_host, f"repos/{owner_repo}/git/trees/{base_sha}"])
     if tree_res.returncode != 0:
         die(f"criteria.py: failed fetching base tree {owner_repo}@{base_sha}")
     root_tree = tree_res.stdout
@@ -293,7 +274,7 @@ def resolve_from_github_pr(pr_ref: str, pr_repo: str, defaults_text: str) -> Non
             emode, etype, esize, esha = entry
             if etype == "blob" and emode in ("100644", "100755"):
                 if esize > 0:
-                    blob_res = subprocess.run(
+                    blob_res = run_bytes(
                         [
                             "gh",
                             "api",
@@ -302,9 +283,7 @@ def resolve_from_github_pr(pr_ref: str, pr_repo: str, defaults_text: str) -> Non
                             "-H",
                             "Accept: application/vnd.github.raw",
                             f"repos/{owner_repo}/git/blobs/{esha}",
-                        ],
-                        capture_output=True,
-                        check=False,
+                        ]
                     )
                     if blob_res.returncode != 0:
                         die(f"criteria.py: failed fetching blob {owner_repo}@{esha}")
@@ -315,7 +294,7 @@ def resolve_from_github_pr(pr_ref: str, pr_repo: str, defaults_text: str) -> Non
                 hop += 1
                 if hop > 4:
                     die(f"criteria.py: symlink loop resolving {owner_repo}@{base_sha}:{cand}")
-                tgt_res = subprocess.run(
+                tgt_res = run_text(
                     [
                         "gh",
                         "api",
@@ -324,10 +303,7 @@ def resolve_from_github_pr(pr_ref: str, pr_repo: str, defaults_text: str) -> Non
                         "-H",
                         "Accept: application/vnd.github.raw",
                         f"repos/{owner_repo}/git/blobs/{esha}",
-                    ],
-                    capture_output=True,
-                    text=True,
-                    check=False,
+                    ]
                 )
                 if tgt_res.returncode != 0:
                     die(f"criteria.py: failed fetching symlink blob {owner_repo}@{esha}")
@@ -406,18 +382,14 @@ def main(argv: list[str]) -> int:
         return 0
 
     if base_ref:
-        chk = subprocess.run(
-            ["git", "rev-parse", "--verify", f"{base_ref}^{{commit}}"],
-            capture_output=True,
-            check=False,
-        )
+        chk = run_bytes(["git", "rev-parse", "--verify", f"{base_ref}^{{commit}}"])
         if chk.returncode != 0:
             die(f"criteria.py: unknown --base commit '{base_ref}'")
         resolve_from_git_commit(base_ref, base_ref, defaults_text)
         return 0
 
     repo_root = os.getcwd()
-    top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=False)
+    top = run_text(["git", "rev-parse", "--show-toplevel"])
     if top.returncode == 0 and top.stdout.strip():
         repo_root = top.stdout.strip()
     root_path = Path(repo_root)

@@ -649,4 +649,72 @@ else
   echo "FAIL  moving working tree: status='$(cat "$SESS_MOV/status.md" 2>/dev/null)'"; fails=$((fails + 1))
 fi
 
+# Adversarial regression 1: absolute/traversal member arg rejected at preflight without truncating target .md file.
+VICTIM="$TMP/victim"; printf 'DO_NOT_TRUNCATE\n' > "${VICTIM}.md"
+if ( clean_env && cd "$CREPO" && PATH="$BIN:$PATH" "$PY" -B "$FANOUT" "$SESS_OVR" "$VICTIM" >/dev/null 2>&1 ); then
+  echo "FAIL  absolute path member should fail preflight"; fails=$((fails + 1))
+elif [ "$(cat "${VICTIM}.md" 2>/dev/null)" = "DO_NOT_TRUNCATE" ]; then
+  echo "ok    review_fanout.py rejects path-containing member names without truncating external files"
+else
+  echo "FAIL  external .md file was modified: '$(cat "${VICTIM}.md" 2>/dev/null)'"; fails=$((fails + 1))
+fi
+
+# Adversarial regression 2: literal U+2028 inside Copilot final_answer JSON string does not split JSONL record.
+U2028_JSONL="$TMP/copilot-u2028.jsonl"
+"$PY" -B -c '
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+p.write_text(
+    "{\"type\":\"assistant.message\",\"data\":{\"phase\":\"commentary\",\"model\":\"m1\",\"content\":\"progress only\"}}\n"
+    "{\"type\":\"assistant.message\",\"data\":{\"phase\":\"final_answer\",\"model\":\"m1\",\"content\":\"Verdict: APPROVE\u2028All good\"}}\n",
+    encoding="utf-8",
+)
+' "$U2028_JSONL"
+check_fanout_fixture "copilot final_answer with literal U+2028" copilot "$U2028_JSONL" "ok" "m1" "$(printf 'Verdict: APPROVE\xe2\x80\xa8All good')"
+
+# Adversarial regression 3: SIGTERM-ignoring grandchild is reaped by SIGKILL on cancellation, and status records cancelled.
+CBIN="$TMP/cbin"; mkdir -p "$CBIN"
+cat > "$CBIN/claude" <<EOF
+#!/usr/bin/env bash
+( trap "" TERM; sleep 30 ) &
+echo \$! > "$TMP/grandchild.pid"
+trap "exit 0" TERM
+while :; do sleep 0.1; done
+EOF
+chmod +x "$CBIN/claude"
+SESS_CAN="$TMP/sess-cancel"; (umask 077 && mkdir -p "$SESS_CAN/prompts")
+printf 'MODE=uncommitted\nCODEX_NATIVE=0\n' > "$SESS_CAN/target.env"
+printf 'PROMPT' > "$SESS_CAN/prompts/claude.md"
+rm -f "$TMP/grandchild.pid"
+( clean_env && cd "$CREPO" && PATH="$CBIN:$PATH" REVIEW_TIMEOUT=30 exec "$PY" -B "$FANOUT" "$SESS_CAN" claude >/dev/null 2>&1 ) &
+CAN_PID=$!
+for _ in $(seq 1 40); do [ -s "$TMP/grandchild.pid" ] && break; sleep 0.05; done
+kill -TERM "$CAN_PID" 2>/dev/null || true
+wait "$CAN_PID" 2>/dev/null; can_rc=$?
+GC_PID=$(cat "$TMP/grandchild.pid" 2>/dev/null || true)
+if [ "$can_rc" = 143 ] && [ -n "$GC_PID" ] && ! kill -0 "$GC_PID" 2>/dev/null \
+   && grep -qF -- $'claude\tcancelled\t' "$SESS_CAN/status.md" 2>/dev/null; then
+  echo "ok    review_fanout.py cancellation SIGKILLs TERM-ignoring grandchildren and records cancelled"
+else
+  [ -n "$GC_PID" ] && kill -9 "$GC_PID" 2>/dev/null || true
+  echo "FAIL  cancellation grandchild cleanup: rc=$can_rc gc_alive=$([ -n "$GC_PID" ] && kill -0 "$GC_PID" 2>/dev/null && echo y || echo n) status='$(cat "$SESS_CAN/status.md" 2>/dev/null)'"
+  fails=$((fails + 1))
+fi
+
+# Adversarial regression 4: malformed readable antigravity settings.json fails closed instead of dropping user deny rules.
+BAD_HOME="$TMP/bad-agy-home"; mkdir -p "$BAD_HOME/.gemini/antigravity-cli"
+printf '{"permissions":{"deny":"not-a-list"}}\n' > "$BAD_HOME/.gemini/antigravity-cli/settings.json"
+SESS_BAD_AGY="$TMP/sess-bad-agy"; (umask 077 && mkdir -p "$SESS_BAD_AGY/prompts")
+printf 'MODE=uncommitted\nCODEX_NATIVE=0\n' > "$SESS_BAD_AGY/target.env"
+printf 'PROMPT' > "$SESS_BAD_AGY/prompts/antigravity.md"
+( clean_env && cd "$TMP" && HOME="$BAD_HOME" PATH="$FXBIN:$PATH" \
+    AGY_MODEL=gemini-4-carbon AGY_EFFORT=high AGY_FIXTURE="$FIX/agy-ok.json" \
+    REVIEW_TIMEOUT=30 "$PY" -B "$FANOUT" "$SESS_BAD_AGY" antigravity >/dev/null 2>&1 ) || true
+if grep -qF -- $'antigravity\texit 1\t' "$SESS_BAD_AGY/status.md" 2>/dev/null \
+   && [ ! -s "$SESS_BAD_AGY/replies/antigravity.md" ]; then
+  echo "ok    antigravity fails closed on malformed readable settings.json"
+else
+  echo "FAIL  malformed agy settings.json: status='$(cat "$SESS_BAD_AGY/status.md" 2>/dev/null)'"; fails=$((fails + 1))
+fi
+
 [ "$fails" = 0 ] && echo "all parser checks passed" || { echo "$fails parser check(s) failed"; exit 1; }

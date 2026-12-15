@@ -89,25 +89,22 @@ def is_our_watcher(pid_str: str, owner: str, repo: str, pr: str) -> bool:
     return re.search(pattern, cmd) is not None
 
 
+def run_gh(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, check=False)
+    except OSError:
+        return subprocess.CompletedProcess(cmd, 127, "", "")
+
+
 def query_pr_state(owner: str, repo: str, pr: str) -> str:
-    res = subprocess.run(
-        ["gh", "pr", "view", pr, "--repo", f"{owner}/{repo}", "--json", "state", "--jq", ".state"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    res = run_gh(["gh", "pr", "view", pr, "--repo", f"{owner}/{repo}", "--json", "state", "--jq", ".state"])
     if res.returncode != 0:
         return ""
     return res.stdout.strip()
 
 
 def query_self_login() -> str:
-    res = subprocess.run(
-        ["gh", "api", "user", "--jq", ".login"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    res = run_gh(["gh", "api", "user", "--jq", ".login"])
     if res.returncode != 0:
         return ""
     return res.stdout.strip()
@@ -115,12 +112,7 @@ def query_self_login() -> str:
 
 def fetch_stream(endpoint: str, self_login: str) -> tuple[int, list[str]] | None:
     """Fetch a paginated GitHub JSON array stream and return (filtered_count, recent_unique_logins)."""
-    res = subprocess.run(
-        ["gh", "api", "--paginate", endpoint],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    res = run_gh(["gh", "api", "--paginate", endpoint])
     if res.returncode != 0:
         return None
 
