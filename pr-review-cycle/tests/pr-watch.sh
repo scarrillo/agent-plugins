@@ -282,4 +282,24 @@ if [ -d "$HERE/../../review-council/rules" ]; then
   fi
 fi
 
+# 8. Symlinked /tmp lockfile is refused without overwriting symlink target, and SKILL.md body stays <24,000 bytes.
+SYM_TARGET="$TMP/do-not-clobber.txt"
+printf 'SAFE\n' > "$SYM_TARGET"
+ln -s "$SYM_TARGET" "$LOCK"
+PATH="$BIN:$PATH" "$PY" -B "$WATCH" start "$OWNER" "$REPO" "$PR" 1 >/dev/null 2>&1
+sym_rc=$?
+rm -f "$LOCK"
+if [ "$sym_rc" = 2 ] && [ "$(cat "$SYM_TARGET" 2>/dev/null)" = "SAFE" ]; then
+  ok "refuses symlinked lockfile without overwriting target"
+else
+  fail "refuses symlinked lockfile" "rc=$sym_rc target='$(cat "$SYM_TARGET" 2>/dev/null)'"
+fi
+
+PR_BODY_BYTES=$(awk 'NR==1 && /^---$/{f=1;next} f && /^---$/{f=0;next} !f' "$HERE/../SKILL.md" | wc -c | tr -d ' ')
+if [ "$PR_BODY_BYTES" -lt 24000 ]; then
+  ok "pr-review-cycle/SKILL.md body under 24,000-byte preloaded budget (${PR_BODY_BYTES}B)"
+else
+  fail "pr-review-cycle/SKILL.md body exceeds 24,000 bytes" "${PR_BODY_BYTES}B"
+fi
+
 [ "$fails" = 0 ] && echo "all pr-watch checks passed" || { echo "$fails pr-watch check(s) failed"; exit 1; }

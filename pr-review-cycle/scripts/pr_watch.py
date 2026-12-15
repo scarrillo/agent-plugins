@@ -8,6 +8,7 @@ Usage:
 """
 from __future__ import annotations
 
+import errno
 import json
 import os
 from pathlib import Path
@@ -23,6 +24,7 @@ sys.dont_write_bytecode = True
 OWNER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*$")
 REPO_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 POS_INT_RE = re.compile(r"^[1-9][0-9]*$")
+O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 
 
 def emit(msg: str) -> None:
@@ -34,11 +36,27 @@ def die(msg: str, code: int = 2) -> "None":
     sys.exit(code)
 
 
-def safe_read_lockfile(lockfile: Path) -> tuple[bool, str]:
+def ensure_lockfile_not_symlink(lockfile: Path) -> None:
     try:
-        if not lockfile.is_file():
-            return False, ""
-        return True, lockfile.read_text(encoding="utf-8", errors="replace").strip()
+        if lockfile.is_symlink():
+            die(f"pr_watch.py: refusing symlinked lockfile '{lockfile}'")
+    except OSError:
+        pass
+
+
+def safe_read_lockfile(lockfile: Path) -> tuple[bool, str]:
+    ensure_lockfile_not_symlink(lockfile)
+    try:
+        fd = os.open(str(lockfile), os.O_RDONLY | O_NOFOLLOW)
+    except FileNotFoundError:
+        return False, ""
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            die(f"pr_watch.py: refusing symlinked lockfile '{lockfile}'")
+        return False, ""
+    try:
+        with os.fdopen(fd, "r", encoding="utf-8", errors="replace") as fh:
+            return True, fh.read().strip()
     except OSError:
         return False, ""
 
@@ -255,7 +273,13 @@ def do_start(
                 pass
 
     my_pid = str(os.getpid())
-    lockfile.write_text(f"{my_pid}\n", encoding="utf-8")
+    ensure_lockfile_not_symlink(lockfile)
+    try:
+        fd = os.open(str(lockfile), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as lfh:
+            lfh.write(f"{my_pid}\n")
+    except OSError as exc:
+        die(f"pr_watch.py: refusing or unable to write lockfile '{lockfile}': {exc}")
 
     def _on_stop_signal(_signum: int, _frame: object) -> None:
         sys.exit(0)
@@ -348,6 +372,7 @@ def main(argv: list[str]) -> int:
         die(f"pr_watch.py: invalid pr-number '{pr}' (expected positive integer, no leading zeros)")
 
     lockfile = Path(f"/tmp/pr-watch-{owner}-{repo}-{pr}.pid")
+    ensure_lockfile_not_symlink(lockfile)
 
     if action == "check":
         return do_check(owner, repo, pr, lockfile)

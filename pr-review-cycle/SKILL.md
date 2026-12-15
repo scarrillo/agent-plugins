@@ -268,15 +268,21 @@ threads after their reply lands.
 When applying a fix during the walkthrough:
 
 0. **Stage only files you modified this session, by explicit path.**
-   Do not `git add -A`, `git add .`, or stage unrelated uncommitted
-   changes. If the working tree contains changes you didn't make this
-   session, leave them untouched and remind the user they're there.
-1. Commit and push fixes first
-2. Then reply to each PR comment with:
-   - Robot emoji prefix
-   - Status: **Fix** or **Won't Fix**
-   - Brief summary of what was done or decided.
-3. Resolve each conversation
+   Never `git add -A`, `git add .`, or stage unrelated edits; leave
+   unowned working-tree edits untouched and remind the user.
+1. **Ask before pushing or posting to GitHub** (unless the user
+   already chose *Approve for this session* earlier in this chat):
+   use your host's multi-choice prompt (`AskUserQuestion` /
+   `ask_question`, or numbered options) to offer:
+   - `(Recommended) Approve this time` — commit, push, reply, and
+     resolve threads for this batch (ask again on future cycles)
+   - `Approve pushes for this session` — commit, push, reply, and
+     resolve now and on subsequent cycles in this session
+   - `Commit locally only` — commit fixes locally without pushing,
+     replying, or resolving threads on GitHub
+2. Once approved, commit and push fixes first, then reply to each PR
+   comment (`🤖` prefix, **Fix** or **Won't Fix**, brief summary)
+   and resolve each conversation.
 
 **Reply dedup (idempotence)**: Before posting a reply on a thread,
 fetch that thread's comments and check whether any author matches
@@ -492,36 +498,27 @@ there was no baseline). When this surfaces:
 
 ### After completing a re-review cycle
 
-Return to Step 5 and present the menu again. The same rules apply:
-the user picks Address/Monitor/Both/Hold, and the cycle proceeds
-accordingly. A fresh `start` from the menu's Monitor or Both paths
-kills the previous watcher and resets the counter, so re-emits
-triggered by the just-completed push won't fire spurious
-notifications during the new arm window.
+Return to Step 5 and present the menu again. A fresh `start` from
+Monitor or Both replaces the previous watcher and resets the counter,
+so the just-completed push won't trigger spurious notifications.
 
-If the user previously declined monitoring this session, suppress
-the Monitor and Both menu items entirely — only show Address (if
-applicable) and Hold. Leave the existing watcher running until its
-deadline (or until the PR settles).
+If the user declined monitoring this session, omit Monitor and Both
+from the menu (show only Address, if applicable, and Hold) and leave
+any existing watcher running until its deadline or PR settlement.
 
 ### When the watch ends
 
 The script's final line is one of:
 
-- `PR#<PR>: <N> new event(s) — ...` *(when started with
-  `--exit-on-change`)* → expected first-delta completion; handle
-  solely through the `PR#<n>: N new event(s)` auto-triage flow
-  above (re-enter Step 1 → Step 3 → Step 5), **not** as an
-  unexpected stop.
-- `PR#<PR> MERGED — watch stopping` or `CLOSED` → tell the user the
-  PR is settled; no re-arm needed.
+- `PR#<PR>: <N> new event(s) — ...` *(with `--exit-on-change`)* →
+  expected first-delta completion; handle via the `PR#<n>: N new
+  event(s)` auto-triage flow above (Step 1 → Step 3 → Step 5),
+  **not** as an unexpected stop.
+- `PR#<PR> MERGED — watch stopping` or `CLOSED` → report the PR is
+  settled; no re-arm needed.
 - `PR#<PR> <budget>s watch elapsed without merge — stopping (re-arm
   to continue)` → ask if they want a fresh window.
 
-If the background process exits without emitting one of the above —
-or exits after a delta line when `--exit-on-change` was **not**
-passed (host killed it, machine slept, etc.) — tell the user the
-watch stopped unexpectedly and ask whether to re-arm. Silence after
-a watch ends is a bug — surface the end state in the same turn it
-happens, don't wait for the user to ask "is the watch still
-running?"
+If the watcher exits without one of those lines — or exits after a
+delta when `--exit-on-change` was **not** passed — tell the user it
+stopped unexpectedly in the same turn and ask whether to re-arm.

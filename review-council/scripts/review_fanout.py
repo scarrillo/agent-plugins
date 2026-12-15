@@ -27,6 +27,21 @@ import settings  # noqa: E402
 USAGE = "usage: review_fanout.py [--adversarial] <session-dir> <member>..."
 SUSPICIOUS_BASE_RE = re.compile(r"[\$`;|&<>()]")
 MEMBER_NAME_RE = re.compile(r"^[a-z0-9_-]+$")
+SECRET_FILE_PATTERNS = (
+    ".env",
+    ".env.local",
+    ".env.*.local",
+    ".env.development",
+    ".env.production",
+    ".env.staging",
+    ".env.test",
+    "*.pem",
+    "*.key",
+    "*.p12",
+    "*.pfx",
+    "id_rsa",
+    "id_ed25519",
+)
 AGY_DEFAULT_DENY = (
     "command(*)",
     "unsandboxed(*)",
@@ -35,7 +50,18 @@ AGY_DEFAULT_DENY = (
     "execute_url(*)",
     "read_url(*)",
     "mcp(*)",
+    *tuple(rule for pat in SECRET_FILE_PATTERNS for rule in (f"read_file({pat})", f"read_file(**/{pat})")),
 )
+CLAUDE_SETTINGS_JSON = json.dumps(
+    {
+        "verbose": False,
+        "permissions": {
+            "deny": [rule for pat in SECRET_FILE_PATTERNS for rule in (f"Read(./{pat})", f"Read(/**/{pat})")],
+        },
+    },
+    separators=(",", ":"),
+)
+COPILOT_SECRET_DENY_ARGS = tuple(f"--deny-tool=read({pat})" for pat in SECRET_FILE_PATTERNS)
 
 
 def die(msg: str, code: int = 2) -> "None":
@@ -48,6 +74,15 @@ def safe_is_dir(path: Path) -> bool:
         return path.is_dir()
     except OSError:
         return False
+
+
+def ensure_not_symlink(path: Path) -> None:
+    try:
+        is_link = path.is_symlink()
+    except OSError:
+        is_link = False
+    if is_link:
+        die(f"review_fanout.py: refusing symlinked session path: {path}")
 
 
 def read_target_env(path: Path) -> dict[str, str]:
@@ -465,10 +500,12 @@ def main(argv: list[str]) -> int:
     if idx >= len(argv) or not argv[idx] or not safe_is_dir(Path(argv[idx])):
         die(USAGE)
     session = Path(argv[idx])
+    ensure_not_symlink(session)
     members = argv[idx + 1 :]
     if not members:
         die("review_fanout.py: no members given")
     target_env_path = session / "target.env"
+    ensure_not_symlink(target_env_path)
     if not target_env_path.is_file():
         die(f"review_fanout.py: missing {target_env_path}")
 
@@ -541,6 +578,19 @@ def main(argv: list[str]) -> int:
         print(f"review_fanout.py: missing or empty prompt file for: {' '.join(missing)}", file=sys.stderr)
         print(f"review_fanout.py: prompts present: {present}", file=sys.stderr)
         return 2
+
+    for sub in ("prompts", "replies", "logs", "status.md"):
+        ensure_not_symlink(session / sub)
+    for m in members:
+        for rel in (
+            f"prompts/{m}.md",
+            f"replies/{m}.md",
+            f"logs/{m}.log",
+            f"logs/{m}.log.json",
+            f"logs/{m}.problem",
+            f"logs/{m}.model",
+        ):
+            ensure_not_symlink(session / rel)
 
     os.umask(0o077)
     try:
@@ -619,7 +669,7 @@ def main(argv: list[str]) -> int:
                     cmd.extend(["-m", codex_model])
                 if eff:
                     cmd.extend(["-c", f'model_reasoning_effort="{eff}"'])
-                cmd.extend(["--skip-git-repo-check", "-s", "read-only", "--color", "never", "-o", str(rf), "-"])
+                cmd.extend(["--ephemeral", "--skip-git-repo-check", "-s", "read-only", "--color", "never", "-o", str(rf), "-"])
                 # Stream stdout+stderr directly into lf (packet codex writes reply directly via `-o rf`).
                 rc, _ = runner.run(
                     cmd,
@@ -644,7 +694,7 @@ def main(argv: list[str]) -> int:
                     "Read,Grep,Glob",
                     "--strict-mcp-config",
                     "--settings",
-                    '{"verbose":false}',
+                    CLAUDE_SETTINGS_JSON,
                     "--no-session-persistence",
                     "--add-dir",
                     str(session),
@@ -666,9 +716,11 @@ def main(argv: list[str]) -> int:
             cmd = [
                 "copilot",
                 "-s",
+                "--sync-session=off",
                 "--no-ask-user",
                 "--no-custom-instructions",
                 "--available-tools=view,grep,glob",
+                *COPILOT_SECRET_DENY_ARGS,
                 *tuning,
                 "--output-format",
                 "json",

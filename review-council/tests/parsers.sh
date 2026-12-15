@@ -717,4 +717,29 @@ else
   echo "FAIL  malformed agy settings.json: status='$(cat "$SESS_BAD_AGY/status.md" 2>/dev/null)'"; fails=$((fails + 1))
 fi
 
+# Security hardening: secret read-denies, ephemeral/non-syncing session flags, symlinked session refusal, and <24KB SKILL.md body.
+if grep -qF -- "--ephemeral" "$SESS_OVR/replies/codex.md" \
+   && grep -qF -- "--sync-session=off" "$SESS_OVR/replies/copilot.md" \
+   && grep -qF -- "--deny-tool=read(.env)" "$SESS_OVR/replies/copilot.md" \
+   && grep -qF -- "Read(./.env)" "$SESS_OVR/replies/claude.md" \
+   && grep -qF -- "read_file(.env)" "$SESS_OVR/replies/antigravity.md"; then
+  echo "ok    review_fanout.py enforces secret read-denies and ephemeral/non-syncing session flags"
+else
+  echo "FAIL  secret read-denies / ephemeral flags missing"; fails=$((fails + 1))
+fi
+
+ln -s "$SESS_OVR" "$TMP/sym-sess"
+if ( clean_env && cd "$CREPO" && PATH="$BIN:$PATH" "$PY" -B "$FANOUT" "$TMP/sym-sess" codex >/dev/null 2>&1 ); then
+  echo "FAIL  symlinked session directory should be refused"; fails=$((fails + 1))
+else
+  echo "ok    review_fanout.py refuses symlinked session paths"
+fi
+
+RC_BODY_BYTES=$(awk 'NR==1 && /^---$/{f=1;next} f && /^---$/{f=0;next} !f' "$HERE/../SKILL.md" | wc -c | tr -d ' ')
+if [ "$RC_BODY_BYTES" -lt 24000 ]; then
+  echo "ok    review-council/SKILL.md body under 24,000-byte preloaded budget (${RC_BODY_BYTES}B)"
+else
+  echo "FAIL  review-council/SKILL.md body exceeds 24,000 bytes (${RC_BODY_BYTES}B)"; fails=$((fails + 1))
+fi
+
 [ "$fails" = 0 ] && echo "all parser checks passed" || { echo "$fails parser check(s) failed"; exit 1; }
