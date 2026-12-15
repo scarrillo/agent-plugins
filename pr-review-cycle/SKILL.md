@@ -42,13 +42,12 @@ that case).
 ## Prerequisites
 
 - `gh` (GitHub CLI) authenticated for the target repo.
-- `jq` on `PATH` — the bundled script parses GitHub JSON responses.
-- `bash` 4+ in a POSIX-ish environment (lockfile at `/tmp/...`,
-  POSIX `kill`/`trap` used internally).
+- `python3` (`3.9+`, stdlib only) — preinstalled with Xcode Command
+  Line Tools on macOS and standard Linux distros.
 
-The bundled `scripts/pr-watch.sh` exits with code 2 if `gh` or `jq`
-is missing. Platform support and host compatibility are covered in
-the repo README.
+The bundled `scripts/pr-watch.sh` exits with code 2 if `gh` is
+missing. Platform support and host compatibility are covered in the
+repo README.
 
 ## Resolving the bundled script path
 

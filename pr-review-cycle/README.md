@@ -39,11 +39,11 @@ The `pr-review-cycle` skill shells out to:
 
 - [`gh`](https://cli.github.com/) — authenticated to the repo whose
   PRs you'll review.
-- [`jq`](https://jqlang.github.io/jq/) — JSON parsing.
-- `bash` 4 or newer in a POSIX-ish environment.
+- `python3` (`3.9+`, stdlib only — zero `pip` packages; preinstalled
+  with Xcode Command Line Tools on macOS and standard Linux distros).
 
 The bundled `pr-watch.sh` fails fast (exit code 2) with a clear
-message if `gh` or `jq` is missing.
+message if `gh` is missing.
 
 **Platform support:** macOS and Linux are the tested baseline.
 Windows works under WSL2 or Git Bash; a PowerShell-native port of
