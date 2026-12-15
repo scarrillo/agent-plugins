@@ -747,6 +747,72 @@ else
   fails=$((fails + 1))
 fi
 
+# Cancellation landing right after spawn on the capture_stdout path (`agy models`) returns 143, not UnboundLocalError.
+c_out=$(cd "$CREPO" && "$PY" -B - "$HERE/../scripts" <<'PYCANCEL' 2>&1
+import subprocess, sys
+sys.path.insert(0, sys.argv[1])
+import review_fanout as rf
+runner = rf.ProcessRunner()
+class PopenThenCancel(subprocess.Popen):
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        runner.cancel_event.set()
+rf.subprocess.Popen = PopenThenCancel
+print(runner.run(["sleep", "5"], 5, capture_stdout=True)[0])
+PYCANCEL
+)
+if [ "$c_out" = "143" ]; then
+  echo "ok    review_fanout.py returns 143 when cancelled right after spawn with capture_stdout"
+else
+  echo "FAIL  cancel-after-spawn with capture_stdout: '$c_out'"; fails=$((fails + 1))
+fi
+
+# A CLI that exits cleanly but leaves a helper in its process group: the helper is reaped, not orphaned.
+c_out=$(cd "$CREPO" && "$PY" -B - "$HERE/../scripts" "$TMP/orphan" <<'PYORPHAN' 2>&1
+import os, pathlib, sys, time
+sys.path.insert(0, sys.argv[1])
+import review_fanout as rf
+pidfile = pathlib.Path(sys.argv[2] + ".pid")
+rc, _ = rf.ProcessRunner().run(
+    ["bash", "-c", "(trap '' TERM; sleep 30) & echo $! > %s; exit 0" % pidfile], 10,
+    stdout_path=pathlib.Path(sys.argv[2] + ".out"))
+helper = int(pidfile.read_text())
+time.sleep(0.2)
+try:
+    os.kill(helper, 0); alive = True
+except ProcessLookupError:
+    alive = False
+if alive:
+    os.kill(helper, 9)
+print("rc=%d helper_alive=%s" % (rc, alive))
+PYORPHAN
+)
+if [ "$c_out" = "rc=0 helper_alive=False" ]; then
+  echo "ok    review_fanout.py reaps helpers left in the process group after a clean CLI exit"
+else
+  echo "FAIL  orphaned helper after clean exit: '$c_out'"; fails=$((fails + 1))
+fi
+
+# Unicode prompt reaches argv-prompt members (copilot/agy) even when Python's filesystem encoding is ASCII.
+UBIN="$TMP/ubin"; mkdir -p "$UBIN"
+cat > "$UBIN/copilot" <<'EOF'
+#!/usr/bin/env bash
+while [ $# -gt 0 ]; do [ "$1" = "-p" ] && { printf '%s' "$2" > "$UNICODE_PROMPT_OUT"; break; }; shift; done
+printf '{"type":"assistant.message","data":{"content":"ok","final_answer":true}}\n'
+EOF
+chmod +x "$UBIN/copilot"
+SESS_U="$TMP/sess-unicode"; (umask 077 && mkdir -p "$SESS_U/prompts")
+printf 'MODE=uncommitted\nCODEX_NATIVE=0\n' > "$SESS_U/target.env"
+printf 'em\xe2\x80\x94dash prompt' > "$SESS_U/prompts/copilot.md"
+( clean_env && cd "$CREPO" && PATH="$UBIN:$PATH" LC_ALL=C PYTHONUTF8=0 PYTHONCOERCECLOCALE=0 \
+    UNICODE_PROMPT_OUT="$TMP/unicode-prompt.txt" "$PY" -B "$FANOUT" "$SESS_U" copilot >/dev/null 2>&1 ) || true
+if cmp -s "$SESS_U/prompts/copilot.md" "$TMP/unicode-prompt.txt" \
+   && grep -qF -- $'copilot\tok\t' "$SESS_U/status.md" 2>/dev/null; then
+  echo "ok    review_fanout.py passes a Unicode prompt via argv under LC_ALL=C with UTF-8 coercion disabled"
+else
+  echo "FAIL  unicode argv prompt: status='$(cat "$SESS_U/status.md" 2>/dev/null)' got='$(cat "$TMP/unicode-prompt.txt" 2>/dev/null)'"; fails=$((fails + 1))
+fi
+
 # Security hardening: secret tool-denies (claude Read/Grep, copilot view-read, agy read_file), ephemeral/non-syncing session flags, symlinked session/subpath refusal, non-UTF-8 locale output, and <24KB SKILL.md body.
 if grep -qF -- "--ephemeral" "$SESS_OVR/replies/codex.md" \
    && grep -qF -- "--sync-session=off" "$SESS_OVR/replies/copilot.md" \

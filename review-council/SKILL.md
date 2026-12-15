@@ -83,7 +83,7 @@ REPO=$(git rev-parse --show-toplevel); BRANCH=$(git branch --show-current); HEAD
 DEFAULT=$(git symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##'); DEFAULT=${DEFAULT:-main}
 ```
 
-For `branch` / `unpushed` when `BASE_REF` is `<remote>/<ref>`, compare read-only `git ls-remote <remote> "refs/heads/<ref>"` to `git rev-parse -q --verify "refs/remotes/<remote>/<ref>"` (skip if offline). Only when remote differs (or local ref is absent), `AskUserQuestion` before `git fetch -q <remote> <ref>`: `(Recommended) Fetch latest <remote>/<ref>` vs `Use current local <remote>/<ref>`.
+For `branch` / `unpushed` when `BASE_REF` is `<remote>/<ref>`, compare read-only `git ls-remote <remote> "refs/heads/<ref>"` to `git rev-parse -q --verify "refs/remotes/<remote>/<ref>"` (skip if offline). Only when remote differs (or local ref is absent), `AskUserQuestion` before `git fetch -q <remote> "+refs/heads/<ref>:refs/remotes/<remote>/<ref>"` (explicit refspec so single-branch clones get the tracking ref): `(Recommended) Fetch latest <remote>/<ref>` vs `Use current local <remote>/<ref>`.
 
 | target | `MODE` | `BASE_REF` | `diff.patch` | context for `target.md` | `CODEX_NATIVE` |
 |---|---|---|---|---|---|
