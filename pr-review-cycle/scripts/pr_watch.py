@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -25,6 +26,7 @@ OWNER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*$")
 REPO_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 POS_INT_RE = re.compile(r"^[1-9][0-9]*$")
 O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
 
 
 def emit(msg: str) -> None:
@@ -47,7 +49,7 @@ def ensure_lockfile_not_symlink(lockfile: Path) -> None:
 def safe_read_lockfile(lockfile: Path) -> tuple[bool, str]:
     ensure_lockfile_not_symlink(lockfile)
     try:
-        fd = os.open(str(lockfile), os.O_RDONLY | O_NOFOLLOW)
+        fd = os.open(str(lockfile), os.O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
     except FileNotFoundError:
         return False, ""
     except OSError as exc:
@@ -55,8 +57,12 @@ def safe_read_lockfile(lockfile: Path) -> tuple[bool, str]:
             die(f"pr_watch.py: refusing symlinked lockfile '{lockfile}'")
         return False, ""
     try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid():
+            os.close(fd)
+            die(f"pr_watch.py: refusing non-regular or foreign-owned lockfile '{lockfile}'")
         with os.fdopen(fd, "r", encoding="utf-8", errors="replace") as fh:
-            return True, fh.read().strip()
+            return True, fh.read(64).strip()
     except OSError:
         return False, ""
 
@@ -86,6 +92,8 @@ def ps_command(pid_str: str) -> str:
             ["ps", "-ww", "-p", pid_str, "-o", "command="],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
         )
     except OSError:
@@ -109,7 +117,14 @@ def is_our_watcher(pid_str: str, owner: str, repo: str, pr: str) -> bool:
 
 def run_gh(cmd: list[str]) -> subprocess.CompletedProcess[str]:
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, check=False)
+        return subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
     except OSError:
         return subprocess.CompletedProcess(cmd, 127, "", "")
 
@@ -275,7 +290,13 @@ def do_start(
     my_pid = str(os.getpid())
     ensure_lockfile_not_symlink(lockfile)
     try:
-        fd = os.open(str(lockfile), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | O_NOFOLLOW, 0o600)
+        fd = os.open(str(lockfile), os.O_WRONLY | os.O_CREAT | O_NOFOLLOW | O_NONBLOCK, 0o600)
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid():
+            os.close(fd)
+            die(f"pr_watch.py: refusing non-regular or foreign-owned lockfile '{lockfile}'")
+        os.fchmod(fd, 0o600)
+        os.ftruncate(fd, 0)
         with os.fdopen(fd, "w", encoding="utf-8") as lfh:
             lfh.write(f"{my_pid}\n")
     except OSError as exc:

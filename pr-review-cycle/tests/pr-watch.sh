@@ -282,17 +282,21 @@ if [ -d "$HERE/../../review-council/rules" ]; then
   fi
 fi
 
-# 8. Symlinked /tmp lockfile is refused without overwriting symlink target, and SKILL.md body stays <24,000 bytes.
+# 8. Symlinked or FIFO /tmp lockfile is refused without hanging or overwriting target, and SKILL.md body stays <24,000 bytes.
 SYM_TARGET="$TMP/do-not-clobber.txt"
 printf 'SAFE\n' > "$SYM_TARGET"
 ln -s "$SYM_TARGET" "$LOCK"
 PATH="$BIN:$PATH" "$PY" -B "$WATCH" start "$OWNER" "$REPO" "$PR" 1 >/dev/null 2>&1
 sym_rc=$?
 rm -f "$LOCK"
-if [ "$sym_rc" = 2 ] && [ "$(cat "$SYM_TARGET" 2>/dev/null)" = "SAFE" ]; then
-  ok "refuses symlinked lockfile without overwriting target"
+mkfifo "$LOCK"
+PATH="$BIN:$PATH" "$PY" -B "$WATCH" stop "$OWNER" "$REPO" "$PR" >/dev/null 2>&1
+fifo_rc=$?
+rm -f "$LOCK"
+if [ "$sym_rc" = 2 ] && [ "$fifo_rc" = 2 ] && [ "$(cat "$SYM_TARGET" 2>/dev/null)" = "SAFE" ]; then
+  ok "refuses symlinked and FIFO lockfiles without hanging or overwriting target"
 else
-  fail "refuses symlinked lockfile" "rc=$sym_rc target='$(cat "$SYM_TARGET" 2>/dev/null)'"
+  fail "refuses symlinked/FIFO lockfile" "sym_rc=$sym_rc fifo_rc=$fifo_rc target='$(cat "$SYM_TARGET" 2>/dev/null)'"
 fi
 
 PR_BODY_BYTES=$(awk 'NR==1 && /^---$/{f=1;next} f && /^---$/{f=0;next} !f' "$HERE/../SKILL.md" | wc -c | tr -d ' ')

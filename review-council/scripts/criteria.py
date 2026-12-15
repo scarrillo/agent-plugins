@@ -28,7 +28,14 @@ def die(msg: str, code: int = 2) -> "None":
 
 def run_text(cmd: list[str]) -> subprocess.CompletedProcess[str]:
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, check=False)
+        return subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
     except OSError:
         return subprocess.CompletedProcess(cmd, 127, "", "")
 

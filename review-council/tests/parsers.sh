@@ -711,28 +711,62 @@ printf 'PROMPT' > "$SESS_BAD_AGY/prompts/antigravity.md"
     AGY_MODEL=gemini-4-carbon AGY_EFFORT=high AGY_FIXTURE="$FIX/agy-ok.json" \
     REVIEW_TIMEOUT=30 "$PY" -B "$FANOUT" "$SESS_BAD_AGY" antigravity >/dev/null 2>&1 ) || true
 if grep -qF -- $'antigravity\texit 1\t' "$SESS_BAD_AGY/status.md" 2>/dev/null \
+   && grep -qF -- $'\tnot launched\t' "$SESS_BAD_AGY/status.md" 2>/dev/null \
    && [ ! -s "$SESS_BAD_AGY/replies/antigravity.md" ]; then
-  echo "ok    antigravity fails closed on malformed readable settings.json"
+  echo "ok    antigravity fails closed on malformed readable settings.json (model=not launched)"
 else
   echo "FAIL  malformed agy settings.json: status='$(cat "$SESS_BAD_AGY/status.md" 2>/dev/null)'"; fails=$((fails + 1))
 fi
 
-# Security hardening: secret read-denies, ephemeral/non-syncing session flags, symlinked session refusal, and <24KB SKILL.md body.
+# Pipe-holding grandchild during `agy models` (`capture_stdout=True`) does not hang beyond REVIEW_TIMEOUT.
+PBIN="$TMP/pbin"; mkdir -p "$PBIN"
+cat > "$PBIN/agy" <<EOF
+#!/usr/bin/env bash
+if [ "\${1:-}" = models ]; then
+  ( trap "" TERM; sleep 30 ) &
+  echo \$! > "$TMP/pipe-holder.pid"
+  printf 'gemini-4-carbon-high\tCarbon High\n'
+  exit 0
+fi
+exit 0
+EOF
+chmod +x "$PBIN/agy"
+SESS_PIPE="$TMP/sess-pipe"; (umask 077 && mkdir -p "$SESS_PIPE/prompts")
+printf 'MODE=uncommitted\nCODEX_NATIVE=0\n' > "$SESS_PIPE/target.env"
+printf 'PROMPT' > "$SESS_PIPE/prompts/antigravity.md"
+rm -f "$TMP/pipe-holder.pid"
+( clean_env && cd "$CREPO" && PATH="$PBIN:$PATH" AGY_MODEL=auto REVIEW_TIMEOUT=1 \
+    "$PY" -B "$FANOUT" "$SESS_PIPE" antigravity >/dev/null 2>&1 ) || true
+PH_PID=$(cat "$TMP/pipe-holder.pid" 2>/dev/null || true)
+if [ -n "$PH_PID" ] && ! kill -0 "$PH_PID" 2>/dev/null \
+   && grep -qF -- "timeout after 1s" "$SESS_PIPE/status.md" 2>/dev/null; then
+  echo "ok    review_fanout.py kills pipe-holding descendants on capture_stdout timeout"
+else
+  [ -n "$PH_PID" ] && kill -9 "$PH_PID" 2>/dev/null || true
+  echo "FAIL  pipe-holding descendant timeout: ph_alive=$([ -n "$PH_PID" ] && kill -0 "$PH_PID" 2>/dev/null && echo y || echo n) status='$(cat "$SESS_PIPE/status.md" 2>/dev/null)'"
+  fails=$((fails + 1))
+fi
+
+# Security hardening: secret read/grep-denies, ephemeral/non-syncing session flags, symlinked session/subpath refusal, and <24KB SKILL.md body.
 if grep -qF -- "--ephemeral" "$SESS_OVR/replies/codex.md" \
    && grep -qF -- "--sync-session=off" "$SESS_OVR/replies/copilot.md" \
-   && grep -qF -- "--deny-tool=read(.env)" "$SESS_OVR/replies/copilot.md" \
-   && grep -qF -- "Read(./.env)" "$SESS_OVR/replies/claude.md" \
+   && grep -qF -- "--deny-tool=read(**/.env)" "$SESS_OVR/replies/copilot.md" \
+   && grep -qF -- "Grep(./.env)" "$SESS_OVR/replies/claude.md" \
    && grep -qF -- "read_file(.env)" "$SESS_OVR/replies/antigravity.md"; then
-  echo "ok    review_fanout.py enforces secret read-denies and ephemeral/non-syncing session flags"
+  echo "ok    review_fanout.py enforces secret read/grep-denies and ephemeral/non-syncing session flags"
 else
   echo "FAIL  secret read-denies / ephemeral flags missing"; fails=$((fails + 1))
 fi
 
+SESS_SUBSYM="$TMP/sess-subsym"; (umask 077 && mkdir -p "$SESS_SUBSYM")
+printf 'MODE=uncommitted\nCODEX_NATIVE=0\n' > "$SESS_SUBSYM/target.env"
+ln -s "$SESS_OVR/prompts" "$SESS_SUBSYM/prompts"
 ln -s "$SESS_OVR" "$TMP/sym-sess"
-if ( clean_env && cd "$CREPO" && PATH="$BIN:$PATH" "$PY" -B "$FANOUT" "$TMP/sym-sess" codex >/dev/null 2>&1 ); then
-  echo "FAIL  symlinked session directory should be refused"; fails=$((fails + 1))
+if ( clean_env && cd "$CREPO" && PATH="$BIN:$PATH" "$PY" -B "$FANOUT" "$TMP/sym-sess" codex >/dev/null 2>&1 ) \
+   || ( clean_env && cd "$CREPO" && PATH="$BIN:$PATH" "$PY" -B "$FANOUT" "$SESS_SUBSYM" missingmember >/dev/null 2>&1 ); then
+  echo "FAIL  symlinked session or subpath should be refused"; fails=$((fails + 1))
 else
-  echo "ok    review_fanout.py refuses symlinked session paths"
+  echo "ok    review_fanout.py refuses symlinked session and session subpaths before listing"
 fi
 
 RC_BODY_BYTES=$(awk 'NR==1 && /^---$/{f=1;next} f && /^---$/{f=0;next} !f' "$HERE/../SKILL.md" | wc -c | tr -d ' ')

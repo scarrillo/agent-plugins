@@ -50,6 +50,8 @@ def resolve_paths() -> tuple[Path, Path]:
             ["git", "rev-parse", "--show-toplevel"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
         )
         if res.returncode == 0 and res.stdout.strip():

@@ -56,12 +56,18 @@ CLAUDE_SETTINGS_JSON = json.dumps(
     {
         "verbose": False,
         "permissions": {
-            "deny": [rule for pat in SECRET_FILE_PATTERNS for rule in (f"Read(./{pat})", f"Read(/**/{pat})")],
+            "deny": [
+                rule
+                for pat in SECRET_FILE_PATTERNS
+                for rule in (f"Read(./{pat})", f"Read(/**/{pat})", f"Grep(./{pat})", f"Grep(/**/{pat})")
+            ],
         },
     },
     separators=(",", ":"),
 )
-COPILOT_SECRET_DENY_ARGS = tuple(f"--deny-tool=read({pat})" for pat in SECRET_FILE_PATTERNS)
+COPILOT_SECRET_DENY_ARGS = tuple(
+    rule for pat in SECRET_FILE_PATTERNS for rule in (f"--deny-tool=read({pat})", f"--deny-tool=read(**/{pat})")
+)
 
 
 def die(msg: str, code: int = 2) -> "None":
@@ -78,16 +84,19 @@ def safe_is_dir(path: Path) -> bool:
 
 def ensure_not_symlink(path: Path) -> None:
     try:
-        is_link = path.is_symlink()
-    except OSError:
-        is_link = False
-    if is_link:
+        st = os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return
+    except OSError as exc:
+        die(f"review_fanout.py: cannot stat session path {path}: {exc}")
+    if stat.S_ISLNK(st.st_mode):
         die(f"review_fanout.py: refusing symlinked session path: {path}")
 
 
 def read_target_env(path: Path) -> dict[str, str]:
     found: dict[str, str] = {}
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+    for raw_line in path.read_text(encoding="utf-8", errors="replace").split("\n"):
+        line = raw_line.rstrip("\r")
         if "=" in line:
             k, _, v = line.partition("=")
             if k and k not in found:
@@ -231,10 +240,21 @@ def agy_pick(avail_text: str, effort: str, families: list[str]) -> str | None:
 def agy_deny_settings() -> str:
     theirs: list[str] = []
     settings_path = Path.home() / ".gemini" / "antigravity-cli" / "settings.json"
+    has_settings = False
     try:
-        has_settings = settings_path.is_file()
-    except OSError:
+        st = os.lstat(settings_path)
+    except (FileNotFoundError, NotADirectoryError, PermissionError):
         has_settings = False
+    else:
+        if stat.S_ISLNK(st.st_mode):
+            target_st = os.stat(settings_path)
+            if not stat.S_ISREG(target_st.st_mode):
+                raise ValueError("settings.json symlink does not point to a regular file")
+            has_settings = True
+        elif stat.S_ISREG(st.st_mode):
+            has_settings = True
+        else:
+            raise ValueError("settings.json is not a regular file")
     if has_settings:
         data = json.loads(settings_path.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
@@ -343,7 +363,7 @@ class ProcessRunner:
         for pgid in pgids:
             try:
                 os.killpg(pgid, signal.SIGTERM)
-            except ProcessLookupError:
+            except (ProcessLookupError, PermissionError):
                 pass
 
     def _terminate_pgid(self, proc: subprocess.Popen[bytes], grace_sec: float) -> None:
@@ -353,6 +373,11 @@ class ProcessRunner:
         except ProcessLookupError:
             proc.poll()
             return
+        except PermissionError:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
         deadline = time.monotonic() + grace_sec
         while time.monotonic() < deadline:
             proc.poll()
@@ -363,6 +388,11 @@ class ProcessRunner:
             os.killpg(pgid, signal.SIGKILL)
         except ProcessLookupError:
             pass
+        except PermissionError:
+            try:
+                proc.kill()
+            except OSError:
+                pass
         proc.wait()
 
     def run(
@@ -445,7 +475,9 @@ class ProcessRunner:
                     cancelled = True
                     self._terminate_pgid(proc, 1.0)
                     break
-                if proc.poll() is not None:
+                proc_done = proc.poll() is not None
+                pipe_done = reader_thread is None or not reader_thread.is_alive()
+                if proc_done and pipe_done:
                     break
                 if time.monotonic() >= deadline:
                     timed_out = True
@@ -458,10 +490,11 @@ class ProcessRunner:
                 self._terminate_pgid(proc, 1.0)
 
             proc.wait()
-            with self._lock:
-                self._active_pgids.discard(proc.pid)
             if reader_thread is not None:
                 reader_thread.join(timeout=1.0)
+                if reader_thread.is_alive():
+                    self._terminate_pgid(proc, 0.5)
+                    reader_thread.join(timeout=1.0)
 
             out_str = b"".join(captured_chunks).decode("utf-8", errors="replace")
             if cancelled:
@@ -473,11 +506,14 @@ class ProcessRunner:
                 rc = 128 + (-rc)
             return rc, out_str
         finally:
-            if proc is not None and proc.stdout is not None:
-                try:
-                    proc.stdout.close()
-                except OSError:
-                    pass
+            if proc is not None:
+                with self._lock:
+                    self._active_pgids.discard(proc.pid)
+                if proc.stdout is not None and (reader_thread is None or not reader_thread.is_alive()):
+                    try:
+                        proc.stdout.close()
+                    except OSError:
+                        pass
             for fh in (in_fh, out_fh, err_fh):
                 if fh is not None:
                     try:
@@ -504,8 +540,29 @@ def main(argv: list[str]) -> int:
     members = argv[idx + 1 :]
     if not members:
         die("review_fanout.py: no members given")
+
+    bad_members = [m for m in members if not MEMBER_NAME_RE.fullmatch(m)]
+    if bad_members:
+        die(f"review_fanout.py: invalid member name(s): {' '.join(bad_members)}")
+
+    dups = sorted({m for m in members if members.count(m) > 1})
+    if dups:
+        die(f"review_fanout.py: duplicate member(s): {' '.join(dups)} ")
+
+    for sub in ("target.env", "focus.md", "criteria.md", "prompts", "replies", "logs", "status.md"):
+        ensure_not_symlink(session / sub)
+    for m in members:
+        for rel in (
+            f"prompts/{m}.md",
+            f"replies/{m}.md",
+            f"logs/{m}.log",
+            f"logs/{m}.log.json",
+            f"logs/{m}.problem",
+            f"logs/{m}.model",
+        ):
+            ensure_not_symlink(session / rel)
+
     target_env_path = session / "target.env"
-    ensure_not_symlink(target_env_path)
     if not target_env_path.is_file():
         die(f"review_fanout.py: missing {target_env_path}")
 
@@ -531,7 +588,7 @@ def main(argv: list[str]) -> int:
         reasons.append("criteria.md is non-empty")
     if is_adversarial:
         reasons.append("ADVERSARIAL=1")
-    elif codex_prompt_path.is_file() and re.search(
+    elif "codex" in members and codex_prompt_path.is_file() and re.search(
         r"^## Adversarial review mode[ \t]*$",
         codex_prompt_path.read_text(encoding="utf-8", errors="replace"),
         re.MULTILINE,
@@ -561,14 +618,6 @@ def main(argv: list[str]) -> int:
     agy_model_order, _ = resolved["AGY_MODEL_ORDER"]
     agy_effort_cfg, agy_effort_src = resolved["AGY_EFFORT"]
 
-    bad_members = [m for m in members if not MEMBER_NAME_RE.fullmatch(m)]
-    if bad_members:
-        die(f"review_fanout.py: invalid member name(s): {' '.join(bad_members)}")
-
-    dups = sorted({m for m in members if members.count(m) > 1})
-    if dups:
-        die(f"review_fanout.py: duplicate member(s): {' '.join(dups)} ")
-
     prompts_dir = session / "prompts"
     missing = [
         m for m in members if not (prompts_dir / f"{m}.md").is_file() or (prompts_dir / f"{m}.md").stat().st_size == 0
@@ -578,19 +627,6 @@ def main(argv: list[str]) -> int:
         print(f"review_fanout.py: missing or empty prompt file for: {' '.join(missing)}", file=sys.stderr)
         print(f"review_fanout.py: prompts present: {present}", file=sys.stderr)
         return 2
-
-    for sub in ("prompts", "replies", "logs", "status.md"):
-        ensure_not_symlink(session / sub)
-    for m in members:
-        for rel in (
-            f"prompts/{m}.md",
-            f"replies/{m}.md",
-            f"logs/{m}.log",
-            f"logs/{m}.log.json",
-            f"logs/{m}.problem",
-            f"logs/{m}.model",
-        ):
-            ensure_not_symlink(session / rel)
 
     os.umask(0o077)
     try:
@@ -610,13 +646,12 @@ def main(argv: list[str]) -> int:
             with status_path.open("a", encoding="utf-8") as sf:
                 sf.write(line)
 
-    def run_member(m: str) -> None:
+    def _run_member_inner(m: str, start_ts: int) -> None:
         pf = session / "prompts" / f"{m}.md"
         rf = session / "replies" / f"{m}.md"
         lf = session / "logs" / f"{m}.log"
         lf_json = session / "logs" / f"{m}.log.json"
         problem_path = session / "logs" / f"{m}.problem"
-        start_ts = int(time.time())
 
         rf.write_text("", encoding="utf-8")
         if problem_path.exists():
@@ -801,6 +836,8 @@ def main(argv: list[str]) -> int:
                     with lf.open("a", encoding="utf-8") as lfh:
                         lfh.write(f"review_fanout.py: could not build the antigravity deny settings ({exc}); not launching\n")
                     rc = 1
+                    agy_go = 1
+                    agy_model = ""
                 else:
                     prompt_text = pf.read_text(encoding="utf-8", errors="replace")
                     agm = ["--model", agy_model, "--effort", agy_eff] if agy_model else []
@@ -876,6 +913,21 @@ def main(argv: list[str]) -> int:
 
         elapsed = int(time.time()) - start_ts
         append_status(f"{m}\t{status}\t{elapsed}s\t{model}\t{rf}\n")
+
+    def run_member(m: str) -> None:
+        start_ts = int(time.time())
+        rf = session / "replies" / f"{m}.md"
+        lf = session / "logs" / f"{m}.log"
+        try:
+            _run_member_inner(m, start_ts)
+        except Exception as exc:
+            try:
+                with lf.open("a", encoding="utf-8") as lfh:
+                    lfh.write(f"review_fanout.py: unexpected worker error for {m}: {exc}\n")
+            except OSError:
+                pass
+            elapsed = int(time.time()) - start_ts
+            append_status(f"{m}\tinternal error (see log)\t{elapsed}s\tunknown\t{rf}\n")
 
     threads = [threading.Thread(target=run_member, args=(m,)) for m in members]
 
