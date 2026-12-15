@@ -45,7 +45,7 @@ pick "agy pick no prefix match"    "" high gemini-4
 # Isolate subshells from git hook env vars, user ~/.council/review-council.env,
 # and any ambient exported settings in the caller's shell.
 clean_env() {
-  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE ADVERSARIAL \
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GH_HOST GH_REPO ADVERSARIAL \
     MEMBERS RUN_MODE REVIEW_TIMEOUT \
     CLAUDE_MODEL CLAUDE_EFFORT CODEX_MODEL CODEX_EFFORT \
     COPILOT_MODEL COPILOT_AUTO_TIER COPILOT_EFFORT \
@@ -278,13 +278,36 @@ if [ "${1:-}" = pr ] && [ "${2:-}" = view ]; then
   exit 0
 fi
 if [ "${1:-}" = api ]; then
-  endpoint=${!#}
+  shift
+  host=${GH_HOST:-github.com}
+  endpoint=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --hostname) host=$2; shift 2 ;;
+      --hostname=*) host=${1#--hostname=}; shift ;;
+      -H) shift 2 ;;
+      *) endpoint=$1; shift ;;
+    esac
+  done
+  [ "$host" = "github.com" ] || { echo "gh stub: unexpected host '$host'" >&2; exit 1; }
   case "$endpoint" in
-    repos/upstream/repo/git/trees/*)
+    repos/upstream/repo/git/trees/deadbeefdeadbeefdeadbeefdeadbeefdeadbeef)
       printf '{"tree":[{"path":"review-rules.md","mode":"100644","type":"blob","size":0,"sha":"0000000000000000000000000000000000000001"},{"path":"review-cycle-rules.md","mode":"100644","type":"blob","size":42,"sha":"0000000000000000000000000000000000000002"}]}\n'
       exit 0 ;;
     repos/upstream/repo/git/blobs/0000000000000000000000000000000000000002)
       printf '## RemoteUpstream\n- Rule from upstream GitHub API\n'
+      exit 0 ;;
+    repos/upstream/repo/git/trees/cafebabecafebabecafebabecafebabecafebabe)
+      printf '{"tree":[{"path":"review-rules.md","mode":"120000","type":"blob","size":19,"sha":"0000000000000000000000000000000000000010"},{"path":"docs","mode":"040000","type":"tree","size":0,"sha":"0000000000000000000000000000000000000011"}]}\n'
+      exit 0 ;;
+    repos/upstream/repo/git/blobs/0000000000000000000000000000000000000010)
+      printf 'docs/review-rules.md'
+      exit 0 ;;
+    repos/upstream/repo/git/trees/0000000000000000000000000000000000000011)
+      printf '{"tree":[{"path":"review-rules.md","mode":"100644","type":"blob","size":58,"sha":"0000000000000000000000000000000000000012"}]}\n'
+      exit 0 ;;
+    repos/upstream/repo/git/blobs/0000000000000000000000000000000000000012)
+      printf '## NestedEnterpriseSafe\n- Rule via nested symlink with GH_HOST set\n'
       exit 0 ;;
   esac
 fi
@@ -341,6 +364,14 @@ if printf '%s\n' "$c_out" | grep -q "Behavioral regressions" \
   echo "ok    criteria.sh --pr fetches upstream base tree/blob via gh api when unfetched locally"
 else
   echo "FAIL  criteria.sh --pr remote GitHub API fallback: '$c_out'"; fails=$((fails + 1))
+fi
+
+c_out=$(clean_env && cd "$CREPO" && PATH="$BIN:$PATH" GH_HOST="github.mycompany.com" GH_STUB_BASE_SHA="cafebabecafebabecafebabecafebabecafebabe" bash "$CRIT" --pr 10)
+if printf '%s\n' "$c_out" | grep -q "Behavioral regressions" \
+   && printf '%s\n' "$c_out" | grep -q "Rule via nested symlink with GH_HOST set"; then
+  echo "ok    criteria.sh --pr passes --hostname github.com across root and nested symlink walks despite GH_HOST"
+else
+  echo "FAIL  criteria.sh --pr GH_HOST override + nested symlink: '$c_out'"; fails=$((fails + 1))
 fi
 
 fanout_codex() {  # label focus-content criteria-content extra-flag expected-substr [expected-log-substring]
