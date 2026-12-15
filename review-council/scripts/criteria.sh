@@ -188,8 +188,9 @@ tree_entry_from_json() {  # name ; stdin = tree JSON
 # non-recursive `git/trees` API. Prints "<mode>\t<type>\t<size>\t<sha>" or empty if absent.
 lookup_github_path() {  # host owner_repo root_tree_json path
   local host=$1 owner_repo=$2 cur_tree=$3 rel_path=$4
-  local gh_args=()
-  [ "$host" != "github.com" ] && gh_args=(--hostname "$host")
+  # Always pass the PR's own host: `gh api` otherwise follows GH_HOST, so a github.com PR
+  # would be looked up on an Enterprise server when that is configured.
+  local gh_args=(--hostname "$host")
   local rest=$rel_path seg entry emode etype esize esha
   while :; do
     if [[ "$rest" == */* ]]; then
@@ -239,8 +240,7 @@ resolve_from_github_pr() {  # pr_ref [repo_override]
     return 0
   fi
 
-  local gh_args=()
-  [ "$gh_host" != "github.com" ] && gh_args=(--hostname "$gh_host")
+  local gh_args=(--hostname "$gh_host")  # see lookup_github_path: never defer to GH_HOST
   root_tree=$(gh api ${gh_args[@]+"${gh_args[@]}"} "repos/${owner_repo}/git/trees/${base_sha}") \
     || { echo "criteria.sh: failed fetching base tree ${owner_repo}@${base_sha}" >&2; exit 2; }
 
