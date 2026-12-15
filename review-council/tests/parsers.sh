@@ -6,42 +6,9 @@ set -u
 HERE=$(cd "$(dirname "$0")" && pwd); FIX="$HERE/fixtures"
 TMP=$(mktemp -d) || exit 2
 trap 'rm -rf "$TMP"' EXIT
-eval "$(sed -n '/^claude_reply()/,/^}/p;/^copilot_reply()/,/^}/p;/^agy_reply()/,/^}/p;/^agy_pick()/,/^}/p' "$HERE/../scripts/review-fanout.sh")"
 fails=0
-check() {  # label parser fixture expected-stdout expected-reply expected-problem
-  local out reply problem rc
-  rm -f "$TMP/reply" "$TMP/problem"
-  out=$("$2" "$FIX/$3" "$TMP/reply" "$TMP/problem" 2> "$TMP/err"); rc=$?
-  reply=$(cat "$TMP/reply" 2>/dev/null); problem=$(cat "$TMP/problem" 2>/dev/null)
-  if [ "$rc" = 0 ] && [ "$out" = "$4" ] && [ "$reply" = "$5" ] && [ "$problem" = "$6" ]; then
-    echo "ok    $1"
-  else
-    echo "FAIL  $1: rc=$rc out='$out' reply='$reply' problem='$problem' err='$(head -c 120 "$TMP/err")'"; fails=$((fails + 1))
-  fi
-}
-V="Verdict: APPROVE"
-check "claude single object" claude_reply claude-object.json model-a "$V" ""
-check "claude event list"    claude_reply claude-events.json model-a "$V" ""
-check "claude error result"  claude_reply claude-error.json model-a "" "claude error: error_max_turns"
-check "claude no result"     claude_reply claude-no-result.json unknown "" "claude unparsed-json (see log)"
-check "claude garbage"       claude_reply garbage.json unknown "" "claude unparsed-json (see log)"
-check "copilot events"       copilot_reply copilot-ok.jsonl "model-b (Fusion/balance picked model-b)" "$V" ""
-check "copilot quota"        copilot_reply copilot-quota.jsonl unknown "" "copilot quota exceeded"
-check "copilot untrusted"    copilot_reply copilot-untrusted.jsonl unknown "" "copilot folder not trusted (add it to trustedFolders in ~/.copilot/config.json)"
-check "copilot garbage"      copilot_reply garbage.json unknown "" "copilot unparsed-json (see log)"
-check "agy object"           agy_reply agy-ok.json SUCCESS "$V" ""
-check "agy array"            agy_reply agy-array.json "unparsed-json (see log)" "" ""
-check "agy garbage"          agy_reply garbage.json "unparsed-json (see log)" "" ""
-# agy_pick: first AGY_MODEL_ORDER family offered at the effort (fixture has no neon).
-pick() {  # label expected effort family...
-  local label=$1 want=$2 got; shift 2
-  got=$(agy_pick "$@" < "$FIX/agy-models.txt")
-  if [ "$got" = "$want" ]; then echo "ok    $label"; else echo "FAIL  $label: got '$got' want '$want'"; fails=$((fails + 1)); fi
-}
-pick "agy pick skips missing neon" gemini-4-carbon high gemini-4-neon gemini-4-carbon gemini-3.8-flash
-pick "agy pick needs the effort"   gemini-3.8-flash low gemini-4-neon gemini-4-carbon gemini-3.8-flash
-pick "agy pick none available"     "" xhigh gemini-4-neon gemini-4-carbon gemini-3.8-flash
-pick "agy pick no prefix match"    "" high gemini-4
+FANOUT="$HERE/../scripts/review-fanout.sh"
+
 # Isolate subshells from git hook env vars, user ~/.council/review-council.env,
 # and any ambient exported settings in the caller's shell.
 clean_env() {
@@ -52,6 +19,117 @@ clean_env() {
     AGY_MODEL AGY_MODEL_ORDER AGY_EFFORT
   export REVIEW_COUNCIL_HOME_FILE="$TMP/empty.env"
 }
+
+# Black-box fixture checks through review-fanout.sh (validates CLI output parsers,
+# status.md columns, logs/<member>.model, and agy_pick end-to-end without scraping internals).
+FXBIN="$TMP/fxbin"; mkdir -p "$FXBIN"
+cat > "$FXBIN/claude" <<'EOF'
+#!/usr/bin/env bash
+cat "$CLAUDE_FIXTURE"
+EOF
+cat > "$FXBIN/copilot" <<'EOF'
+#!/usr/bin/env bash
+cat "$COPILOT_FIXTURE"
+EOF
+cat > "$FXBIN/agy" <<'EOF'
+#!/usr/bin/env bash
+if [ "${1:-}" = models ]; then cat "$AGY_MODELS_FIXTURE"; exit 0; fi
+for a in "$@"; do
+  case "$a" in --settings=*) ;; esac
+done
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--settings" ]; then printf '%s' "$2" > "${AGY_SEEN_SETTINGS:-/dev/null}"; shift 2; else shift; fi
+done
+cat "$AGY_FIXTURE"
+EOF
+chmod +x "$FXBIN/claude" "$FXBIN/copilot" "$FXBIN/agy"
+
+check_fanout_fixture() {  # label member fixture expected-status expected-model-substr expected-reply
+  local label=$1 m=$2 fix_path=$3 want_st=$4 want_mod=$5 want_rep=$6 sess="$TMP/fx-$RANDOM"
+  (umask 077 && mkdir -p "$sess/prompts")
+  printf 'MODE=uncommitted\nCODEX_NATIVE=0\n' > "$sess/target.env"
+  printf 'PROMPT' > "$sess/prompts/$m.md"
+  ( clean_env && cd "$TMP" && PATH="$FXBIN:$PATH" \
+      AGY_MODEL=gemini-4-carbon AGY_EFFORT=high \
+      CLAUDE_FIXTURE="$fix_path" COPILOT_FIXTURE="$fix_path" AGY_FIXTURE="$fix_path" \
+      REVIEW_TIMEOUT=30 bash "$FANOUT" "$sess" "$m" >/dev/null 2>&1 )
+  local line st mod rep
+  line=$(grep "^$m	" "$sess/status.md" 2>/dev/null || true)
+  st=$(printf '%s' "$line" | cut -f2)
+  mod=$(printf '%s' "$line" | cut -f4)
+  rep=$(cat "$sess/replies/$m.md" 2>/dev/null || true)
+  if [ "$st" = "$want_st" ] && printf '%s' "$mod" | grep -qF -- "$want_mod" && [ "$rep" = "$want_rep" ]; then
+    echo "ok    $label"
+  else
+    echo "FAIL  $label: status='$st' (want '$want_st') model='$mod' (want '$want_mod') reply='$rep' (want '$want_rep')"
+    fails=$((fails + 1))
+  fi
+}
+
+V="Verdict: APPROVE"
+check_fanout_fixture "claude single object" claude      "$FIX/claude-object.json"    "ok" "model-a" "$V"
+check_fanout_fixture "claude event list"    claude      "$FIX/claude-events.json"    "ok" "model-a" "$V"
+check_fanout_fixture "claude error result"  claude      "$FIX/claude-error.json"     "claude error: error_max_turns" "model-a" ""
+check_fanout_fixture "claude no result"     claude      "$FIX/claude-no-result.json" "claude unparsed-json (see log)" "unknown" ""
+check_fanout_fixture "claude garbage"       claude      "$FIX/garbage.json"          "claude unparsed-json (see log)" "unknown" ""
+check_fanout_fixture "copilot events"       copilot     "$FIX/copilot-ok.jsonl"      "ok" "model-b (Fusion/balance picked model-b)" "$V"
+check_fanout_fixture "copilot quota"        copilot     "$FIX/copilot-quota.jsonl"   "copilot quota exceeded" "unknown" ""
+check_fanout_fixture "copilot untrusted"    copilot     "$FIX/copilot-untrusted.jsonl" "copilot folder not trusted (add it to trustedFolders in ~/.copilot/config.json)" "unknown" ""
+check_fanout_fixture "copilot garbage"      copilot     "$FIX/garbage.json"          "copilot unparsed-json (see log)" "unknown" ""
+check_fanout_fixture "agy object"           antigravity "$FIX/agy-ok.json"           "ok" "gemini-4-carbon/high" "$V"
+check_fanout_fixture "agy array"            antigravity "$FIX/agy-array.json"        "agy unparsed-json (see log)" "gemini-4-carbon/high" ""
+check_fanout_fixture "agy garbage"          antigravity "$FIX/garbage.json"          "agy unparsed-json (see log)" "gemini-4-carbon/high" ""
+
+# agy_pick black-box via AGY_MODEL=auto against fixtures/agy-models.txt (which has no neon).
+pick() {  # label expected-family-or-empty effort order_csv
+  local label=$1 want=$2 eff=$3 order=$4 sess="$TMP/pick-$RANDOM" st mod
+  (umask 077 && mkdir -p "$sess/prompts")
+  printf 'MODE=uncommitted\nCODEX_NATIVE=0\n' > "$sess/target.env"
+  printf 'PROMPT' > "$sess/prompts/antigravity.md"
+  ( clean_env && cd "$TMP" && PATH="$FXBIN:$PATH" \
+      AGY_MODELS_FIXTURE="$FIX/agy-models.txt" AGY_FIXTURE="$FIX/agy-ok.json" \
+      AGY_MODEL=auto AGY_EFFORT="$eff" AGY_MODEL_ORDER="$order" \
+      REVIEW_TIMEOUT=30 bash "$FANOUT" "$sess" antigravity >/dev/null 2>&1 )
+  st=$(cut -f2 "$sess/status.md" 2>/dev/null || true)
+  mod=$(cut -f4 "$sess/status.md" 2>/dev/null || true)
+  if [ -n "$want" ]; then
+    if [ "$st" = "ok" ] && printf '%s' "$mod" | grep -qF -- "$want/$eff"; then
+      echo "ok    $label"
+    else
+      echo "FAIL  $label: st='$st' mod='$mod' want '$want/$eff'"; fails=$((fails + 1))
+    fi
+  else
+    if printf '%s' "$st" | grep -qF -- "no AGY_MODEL_ORDER model available" && [ "$mod" = "not launched" ]; then
+      echo "ok    $label"
+    else
+      echo "FAIL  $label: st='$st' mod='$mod' expected not launched"; fails=$((fails + 1))
+    fi
+  fi
+}
+pick "agy pick skips missing neon" gemini-4-carbon high  "gemini-4-neon, gemini-4-carbon, gemini-3.8-flash"
+pick "agy pick needs the effort"   gemini-3.8-flash low  "gemini-4-neon, gemini-4-carbon, gemini-3.8-flash"
+pick "agy pick none available"     ""               xhigh "gemini-4-neon, gemini-4-carbon, gemini-3.8-flash"
+pick "agy pick no prefix match"    ""               high  "gemini-4"
+
+# Verify agy merges user ~/.gemini/antigravity-cli/settings.json deny rules and reports `; denied:<action>` on ok reply.
+FAKE_HOME="$TMP/fake-home"; mkdir -p "$FAKE_HOME/.gemini/antigravity-cli"
+printf '{"permissions":{"deny":["custom_rule(*)"]}}\n' > "$FAKE_HOME/.gemini/antigravity-cli/settings.json"
+printf '{"status":"SUCCESS","response":"Verdict: APPROVE","denied_actions":[{"action":"command(ls)"}]}\n' > "$TMP/agy-denied.json"
+SESS_DENY="$TMP/sess-deny"; (umask 077 && mkdir -p "$SESS_DENY/prompts")
+printf 'MODE=uncommitted\nCODEX_NATIVE=0\n' > "$SESS_DENY/target.env"
+printf 'PROMPT' > "$SESS_DENY/prompts/antigravity.md"
+( clean_env && cd "$TMP" && HOME="$FAKE_HOME" PATH="$FXBIN:$PATH" \
+    AGY_MODEL=gemini-4-carbon AGY_EFFORT=high AGY_FIXTURE="$TMP/agy-denied.json" \
+    AGY_SEEN_SETTINGS="$TMP/seen-agy-settings.json" \
+    REVIEW_TIMEOUT=30 bash "$FANOUT" "$SESS_DENY" antigravity >/dev/null 2>&1 )
+if grep -qF -- 'custom_rule(*)' "$TMP/seen-agy-settings.json" 2>/dev/null \
+   && grep -qF -- 'command(*)' "$TMP/seen-agy-settings.json" 2>/dev/null \
+   && grep -qF -- '; denied:command(ls)' "$SESS_DENY/status.md" 2>/dev/null; then
+  echo "ok    antigravity merges user deny settings and records denied actions"
+else
+  echo "FAIL  antigravity deny settings/actions: settings='$(cat "$TMP/seen-agy-settings.json" 2>/dev/null)' status='$(cat "$SESS_DENY/status.md" 2>/dev/null)'"
+  fails=$((fails + 1))
+fi
 
 # references/help.md: static Quick Reference used by the --help fast path.
 HELP_DOC="$HERE/../references/help.md"
@@ -516,6 +594,58 @@ if grep -qF -- "--model gemini-4-carbon --effort high" "$SESS_OVR/replies/antigr
   echo "ok    antigravity adversarial preserves AGY_MODEL_ORDER family when only later family has xhigh"
 else
   echo "FAIL  antigravity AGY_MODEL_ORDER preservation: $(cat "$SESS_OVR/replies/antigravity.md")"; fails=$((fails + 1))
+fi
+
+# Critical lifecycle checks: settings set/unset/show, duplicate preflight, timeout, and moving working tree.
+SET_FILE="$TMP/rw-home.env"
+printf '# keep comment\nRUN_MODE=wait\n' > "$SET_FILE"
+( clean_env && cd "$TMP" && REVIEW_COUNCIL_HOME_FILE="$SET_FILE" bash "$S" set REVIEW_TIMEOUT 450 >/dev/null )
+set_val=$(clean_env && cd "$TMP" && REVIEW_COUNCIL_HOME_FILE="$SET_FILE" bash "$S" get REVIEW_TIMEOUT)
+show_out=$(clean_env && cd "$TMP" && REVIEW_COUNCIL_HOME_FILE="$SET_FILE" bash "$S" show)
+( clean_env && cd "$TMP" && REVIEW_COUNCIL_HOME_FILE="$SET_FILE" bash "$S" unset REVIEW_TIMEOUT >/dev/null )
+unset_val=$(clean_env && cd "$TMP" && REVIEW_COUNCIL_HOME_FILE="$SET_FILE" bash "$S" get REVIEW_TIMEOUT)
+if [ "$set_val" = "450" ] && [ "$unset_val" = "900" ] \
+   && grep -qF "# keep comment" "$SET_FILE" && grep -qF "RUN_MODE=wait" "$SET_FILE" \
+   && printf '%s\n' "$show_out" | grep -qE '^REVIEW_TIMEOUT[[:space:]]+450[[:space:]]+home'; then
+  echo "ok    settings.sh set/unset/show preserves comments and updates keys atomically"
+else
+  echo "FAIL  settings.sh set/unset/show: set='$set_val' unset='$unset_val' file='$(cat "$SET_FILE")'"; fails=$((fails + 1))
+fi
+
+if ( clean_env && cd "$CREPO" && PATH="$BIN:$PATH" bash "$FANOUT" "$SESS_OVR" codex codex >/dev/null 2>&1 ); then
+  echo "FAIL  duplicate members should fail preflight"; fails=$((fails + 1))
+else
+  echo "ok    review-fanout.sh rejects duplicate member names"
+fi
+
+TBIN="$TMP/tbin"; mkdir -p "$TBIN"
+printf '#!/usr/bin/env bash\ntrap "" ALRM\nsleep 10\n' > "$TBIN/claude"
+printf '#!/usr/bin/env bash\necho "model: stub-codex" >&2\necho dirty > "%s/moved-during-review.txt"\necho "native review body"\n' "$CREPO" > "$TBIN/codex"
+chmod +x "$TBIN/claude" "$TBIN/codex"
+
+SESS_TO="$TMP/sess-to"; (umask 077 && mkdir -p "$SESS_TO/prompts")
+printf 'MODE=uncommitted\nCODEX_NATIVE=0\n' > "$SESS_TO/target.env"
+printf 'PROMPT' > "$SESS_TO/prompts/claude.md"
+if ( clean_env && cd "$CREPO" && PATH="$TBIN:$PATH" REVIEW_TIMEOUT=1 bash "$FANOUT" "$SESS_TO" claude >/dev/null 2>&1 ); then
+  to_rc=0
+else
+  to_rc=$?
+fi
+if [ "$to_rc" -ne 0 ] && grep -qF -- "timeout after 1s" "$SESS_TO/status.md" 2>/dev/null; then
+  echo "ok    review-fanout.sh enforces REVIEW_TIMEOUT and exits non-zero when all members fail"
+else
+  echo "FAIL  review-fanout.sh timeout: rc=$to_rc status='$(cat "$SESS_TO/status.md" 2>/dev/null)'"; fails=$((fails + 1))
+fi
+
+SESS_MOV="$TMP/sess-mov"; (umask 077 && mkdir -p "$SESS_MOV/prompts")
+printf 'MODE=uncommitted\nCODEX_NATIVE=1\n' > "$SESS_MOV/target.env"
+printf 'PROMPT' > "$SESS_MOV/prompts/codex.md"
+( clean_env && cd "$CREPO" && PATH="$TBIN:$PATH" REVIEW_TIMEOUT=30 bash "$FANOUT" "$SESS_MOV" codex >/dev/null 2>&1 )
+rm -f "$CREPO/moved-during-review.txt"
+if grep -qF -- "ok (working tree changed during review)" "$SESS_MOV/status.md" 2>/dev/null; then
+  echo "ok    review-fanout.sh flags native codex working-tree mutation during review"
+else
+  echo "FAIL  moving working tree: status='$(cat "$SESS_MOV/status.md" 2>/dev/null)'"; fails=$((fails + 1))
 fi
 
 [ "$fails" = 0 ] && echo "all parser checks passed" || { echo "$fails parser check(s) failed"; exit 1; }

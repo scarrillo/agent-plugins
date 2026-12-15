@@ -259,6 +259,19 @@ else
   fail "--exit-on-change exits 0 and cleans lockfile on first delta" "rc=$once_rc lock=$([ -f "$LOCK" ] && echo y || echo n) log=$(tr '\n' '|' < "$TMP/once.log")"
 fi
 
+# 7. Multi-page `--paginate` concatenation + `self_login` filtering + budget elapse terminal line.
+printf '[{"user":{"login":"stub-self"}},{"user":{"login":"page1"}}]\n[{"user":{"login":"page2"}}]\n' > "$GH_STUB_ISS_FILE"
+echo "OPEN" > "$GH_STUB_STATE_FILE"
+PR_WATCH_INTERVAL=1 PATH="$BIN:$PATH" bash "$WATCH" start "$OWNER" "$REPO" "$PR" 1 >"$TMP/budget.log" 2>&1
+budget_rc=$?
+if [ "$budget_rc" = 0 ] && [ ! -f "$LOCK" ] \
+   && grep -q "^PR#$PR baseline: 2 existing event(s) at arm time — reviews=0 rev_comments=0 iss_comments=2 — recent: page1,page2$" "$TMP/budget.log" \
+   && grep -q "^PR#$PR 1s watch elapsed without merge — stopping (re-arm to continue)$" "$TMP/budget.log"; then
+  ok "filters self_login across multi-page streams and emits budget-elapsed line"
+else
+  fail "filters self_login across multi-page streams and emits budget-elapsed line" "rc=$budget_rc log=$(tr '\n' '|' < "$TMP/budget.log")"
+fi
+
 if [ -d "$HERE/../../review-council/rules" ]; then
   if cmp -s "$HERE/../rules/default-review-rules.md" "$HERE/../../review-council/rules/default-review-rules.md" \
      && cmp -s "$HERE/../rules/example-review-rules.md" "$HERE/../../review-council/rules/example-review-rules.md"; then
