@@ -124,8 +124,23 @@ if [ -n "$git_porcelain" ]; then
       branch_count=$(git rev-list --count "origin/$default_br..HEAD" 2>/dev/null || echo 0)
     fi
     # Cap optional gh lookup at 1s; silently skipped when offline or sandboxed.
+    # Must fork + kill the child process group from the Perl parent (`alarm 1; exec`
+    # does not work on `gh` because Go's runtime catches and ignores SIGALRM).
     if command -v gh >/dev/null 2>&1; then
-      pr_json=$(perl -e 'alarm 1; exec @ARGV' gh pr view --json number,state 2>/dev/null || true)
+      pr_json=$(perl -e '
+        my $pid = fork // exit 1;
+        if ($pid == 0) { setpgrp(0, 0); exec {$ARGV[0]} @ARGV or exit 127 }
+        $SIG{ALRM} = sub {
+          kill TERM => -$pid;
+          select(undef, undef, undef, 0.05);
+          kill KILL => -$pid;
+          waitpid($pid, 0);
+          exit 142;
+        };
+        alarm 1;
+        waitpid($pid, 0);
+        exit(($? & 127) ? 128 + ($? & 127) : $? >> 8);
+      ' gh pr view --json number,state < /dev/null 2>/dev/null || true)
       if [ -n "$pr_json" ]; then
         open_pr=$(printf '%s' "$pr_json" | perl -MJSON::PP -e '
           local $/; my $d = eval { decode_json(<STDIN>) };

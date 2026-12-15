@@ -87,6 +87,18 @@ else
   echo "FAIL  help.sh live PR detection: '$h_pr'"; fails=$((fails + 1))
 fi
 
+# Simulate Go runtime ignoring SIGALRM on a black-hole network: help.sh must still finish in ~1s.
+printf '#!/usr/bin/env bash\ntrap "" ALRM TERM\nsleep 10\n' > "$HPR_BIN/gh"
+chmod +x "$HPR_BIN/gh"
+t_start=$(date +%s)
+h_hang=$(clean_env && cd "$HPR_REPO" && PATH="$HPR_BIN:$PATH" bash "$HELP")
+t_elapsed=$(( $(date +%s) - t_start ))
+if [ "$t_elapsed" -le 3 ] && printf '%s\n' "$h_hang" | grep -q -- "Quick Reference"; then
+  echo "ok    help.sh kills hung SIGALRM-ignoring gh within ~1s (${t_elapsed}s)"
+else
+  echo "FAIL  help.sh hung gh timeout: elapsed=${t_elapsed}s"; fails=$((fails + 1))
+fi
+
 S="$HERE/../scripts/settings.sh"
 setchk() {  # label expect(ok|bad) key value
   local label=$1 want=$2 key=$3 val=$4 r
