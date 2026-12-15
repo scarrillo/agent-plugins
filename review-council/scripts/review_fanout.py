@@ -416,6 +416,7 @@ class ProcessRunner:
         out_fh = None
         err_fh = None
         proc: subprocess.Popen[bytes] | None = None
+        reader_thread: threading.Thread | None = None
         try:
             in_fh = stdin_path.open("rb") if stdin_path is not None else open(os.devnull, "rb")
             if stdout_path is not None:
@@ -456,7 +457,6 @@ class ProcessRunner:
                 return 143, ""
 
             captured_chunks: list[bytes] = []
-            reader_thread: threading.Thread | None = None
             if capture_stdout and proc.stdout is not None:
                 pipe = proc.stdout
 
