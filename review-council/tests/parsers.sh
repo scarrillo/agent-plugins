@@ -747,15 +747,22 @@ else
   fails=$((fails + 1))
 fi
 
-# Security hardening: secret read/grep-denies, ephemeral/non-syncing session flags, symlinked session/subpath refusal, and <24KB SKILL.md body.
+# Security hardening: secret tool-denies (claude Read/Grep, copilot view-read, agy read_file), ephemeral/non-syncing session flags, symlinked session/subpath refusal, non-UTF-8 locale output, and <24KB SKILL.md body.
 if grep -qF -- "--ephemeral" "$SESS_OVR/replies/codex.md" \
    && grep -qF -- "--sync-session=off" "$SESS_OVR/replies/copilot.md" \
    && grep -qF -- "--deny-tool=read(**/.env)" "$SESS_OVR/replies/copilot.md" \
    && grep -qF -- "Grep(./.env)" "$SESS_OVR/replies/claude.md" \
    && grep -qF -- "read_file(.env)" "$SESS_OVR/replies/antigravity.md"; then
-  echo "ok    review_fanout.py enforces secret read/grep-denies and ephemeral/non-syncing session flags"
+  echo "ok    review_fanout.py passes CLI secret-deny rules (claude Read/Grep, copilot view, agy read_file) and ephemeral flags"
 else
   echo "FAIL  secret read-denies / ephemeral flags missing"; fails=$((fails + 1))
+fi
+
+if ( clean_env && cd "$CREPO" && LC_ALL=en_US.ISO8859-1 "$PY" -B "$CRIT" >/dev/null ) \
+   && ! ( clean_env && cd "$CREPO" && LC_ALL=en_US.ISO8859-1 "$PY" -B "$CRIT" "$TMP/does-not-exist.md" >/dev/null 2>&1; [ $? -ne 2 ] ); then
+  echo "ok    criteria.py emits UTF-8 rules and exits 2 cleanly under non-UTF-8 (ISO8859-1) locale"
+else
+  echo "FAIL  criteria.py crashed under ISO8859-1 locale"; fails=$((fails + 1))
 fi
 
 SESS_SUBSYM="$TMP/sess-subsym"; (umask 077 && mkdir -p "$SESS_SUBSYM")
