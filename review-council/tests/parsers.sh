@@ -114,6 +114,18 @@ else
   echo "FAIL  settings.sh source: def='$src_def' home='$src_home' repo='$src_repo' env='$src_env'"; fails=$((fails + 1))
 fi
 
+# Shared rules sync: keep default-review-rules.md and example-review-rules.md identical across skills.
+RC_RULES="$HERE/../rules"
+PR_RULES="$HERE/../../pr-review-cycle/rules"
+if [ -d "$PR_RULES" ]; then
+  if cmp -s "$RC_RULES/default-review-rules.md" "$PR_RULES/default-review-rules.md" \
+     && cmp -s "$RC_RULES/example-review-rules.md" "$PR_RULES/example-review-rules.md"; then
+    echo "ok    shared default and example review rules match pr-review-cycle"
+  else
+    echo "FAIL  shared review rules drifted between review-council and pr-review-cycle"; fails=$((fails + 1))
+  fi
+fi
+
 # criteria.sh: bundled defaults, repo append/replace, --base git lookup, --pr lookup, explicit path, and error handling.
 CRIT="$HERE/../scripts/criteria.sh"
 CREPO="$TMP/crepo"; mkdir -p "$CREPO"

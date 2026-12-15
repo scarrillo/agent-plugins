@@ -1,4 +1,4 @@
-# Council Review Criteria
+# Default Review Rules
 
 ## Pay particular attention to
 

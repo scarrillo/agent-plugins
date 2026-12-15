@@ -259,4 +259,13 @@ else
   fail "--exit-on-change exits 0 and cleans lockfile on first delta" "rc=$once_rc lock=$([ -f "$LOCK" ] && echo y || echo n) log=$(tr '\n' '|' < "$TMP/once.log")"
 fi
 
+if [ -d "$HERE/../../review-council/rules" ]; then
+  if cmp -s "$HERE/../rules/default-review-rules.md" "$HERE/../../review-council/rules/default-review-rules.md" \
+     && cmp -s "$HERE/../rules/example-review-rules.md" "$HERE/../../review-council/rules/example-review-rules.md"; then
+    ok "shared default and example review rules match review-council"
+  else
+    fail "shared review rules drifted between pr-review-cycle and review-council" "files differ"
+  fi
+fi
+
 [ "$fails" = 0 ] && echo "all pr-watch checks passed" || { echo "$fails pr-watch check(s) failed"; exit 1; }

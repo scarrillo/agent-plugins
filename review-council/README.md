@@ -24,13 +24,50 @@ A cross-agent skill built to the [agentskills.io](https://agentskills.io) spec. 
 
 Both flags are **strictly opt-in per run** — omitted by default so standard `/review-council` runs stay unsteered unless you ask for them:
 
-- **`--criteria [<path>]`**: Injects structured review lenses (Security, Performance, Error handling, Accessibility & platform conventions, and Behavioral regressions) from [`rules/default-review-rules.md`](rules/default-review-rules.md). With no `<path>`, it merges `review-rules.md` (or `review-cycle-rules.md`, shared with `pr-review-cycle`) from the target's base ref (or the PR's base repository and `baseRefOid` in `pr <N>` mode) via frontmatter `mode: append` (default) or `mode: replace` so untrusted diffs and fork checkouts cannot rewrite their own criteria. With `<path>`, it loads that file directly (standalone unless its frontmatter sets `mode: append`). Forces packet mode on Codex so all members follow the same ruleset.
+- **`--criteria [<path>]`**: Evaluates the change against an explicit review checklist (shared with `pr-review-cycle`). Most users don't need to create any file — `--criteria` works out of the box with our built-in [`rules/default-review-rules.md`](rules/default-review-rules.md), automatically layers in your project's `review-rules.md` if one exists, or accepts a one-off `<path>`. See **[How `--criteria` works](#how---criteria-works)** below for everyday examples.
 - **`--adversarial`**: Switches every member to a challenge-review prompt (pressure-testing design choices, hidden assumptions, partial-failure/rollback states, races, and trust boundaries, requiring a concrete break scenario per finding) **and** escalates reasoning effort / tier on the CLIs that support it (unless you explicitly pinned a tier/effort):
   - `codex` → packet mode (`codex exec -s read-only`) + `-c 'model_reasoning_effort="high"'` (when `CODEX_EFFORT` is at default)
   - `claude` → `--effort high` (when `CLAUDE_EFFORT` is at default)
   - `copilot` → Fusion router `--auto-tier intelligence` (or pinned `--reasoning-effort high`, when at default)
   - `antigravity` → upgrades the chosen `AGY_MODEL_ORDER` family to `xhigh` if `agy models` offers it (e.g. `gemini-4-neon/xhigh`), keeping `high` otherwise
-Full settings defined at the bottom of this document. 
+
+Full settings are defined at the bottom of this document.
+
+### How `--criteria` works
+
+Imagine you are working inside your own app repo, `~/Projects/acme-app`. Most users don't need to create any file at all — here is what happens in each case:
+
+1. **You don't pass `--criteria`** (`/review-council branch`)
+   - **No checklist is used.** Even if `acme-app/review-rules.md` exists in your repo, `/review-council` ignores it unless you explicitly pass `--criteria` on that run.
+2. **You pass `--criteria` (no file path), and `acme-app` has NO rules file** (`/review-council branch --criteria`)
+   - **Zero setup — create nothing.** Uses our built-in [`rules/default-review-rules.md`](rules/default-review-rules.md) (Security, Performance, Error handling, Accessibility & platform conventions, Behavioral regressions, and skipping style nitpicks).
+3. **You pass `--criteria` (no file path), and `acme-app/review-rules.md` exists in your project root** (`/review-council branch --criteria`)
+   - **Combines both.** Loads our built-in defaults **and** appends `acme-app/review-rules.md` onto the end (`mode: append` by default).
+   - One `review-rules.md` file in your repo works for both `/review-council --criteria` and `/pr-review-cycle` *(legacy `review-cycle-rules.md` is also recognized automatically if `review-rules.md` is absent)*.
+   - If you want your project file to **replace** our built-in defaults instead of adding to them, put `mode: replace` in the frontmatter at the top of `review-rules.md`.
+   - *Safety detail:* when auto-discovering `review-rules.md` in your repo, `/review-council` reads the already-committed version from the base branch (or the PR's base repo) rather than uncommitted edits in the diff, so an untrusted PR can't quietly edit `review-rules.md` to weaken its own review.
+4. **You pass `--criteria <file>` with a specific file you created** (`/review-council branch --criteria ./docs/migration-checklist.md`)
+   - **One-off custom checklist.** For special runs where you wrote (or already keep in `docs/`) a dedicated Markdown checklist — such as a database migration checklist or pre-release security checklist.
+   - Uses **only** `<file>` standalone by default (ignoring both built-in defaults and `acme-app/review-rules.md`), unless `<file>` puts `mode: append` at the top to include our built-in defaults too.
+
+#### Example `~/Projects/acme-app/review-rules.md`
+
+Copy [`rules/example-review-rules.md`](rules/example-review-rules.md) into your project root as `review-rules.md` and tailor it to your stack:
+
+```markdown
+---
+mode: append    # default (combines with built-in defaults); use `replace` to ignore defaults
+---
+
+## Project-specific rules
+
+- **Multi-tenant isolation** — flag queries on shared tables without
+  an explicit tenant filter or verified RLS policy.
+- **Migration safety** — flag schema changes on tables >1M rows
+  without a backfill and locking plan.
+```
+
+*(Note: when `--criteria` is active, Codex automatically switches from native `codex review` to packet mode so all council members evaluate against the exact same ruleset.)* 
 
 ## Code Review Results
 
