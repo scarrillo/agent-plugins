@@ -39,15 +39,15 @@ The `pr-review-cycle` skill shells out to:
 
 - [`gh`](https://cli.github.com/) — authenticated to the repo whose
   PRs you'll review.
-- [`jq`](https://jqlang.github.io/jq/) — JSON parsing.
-- `bash` 4 or newer in a POSIX-ish environment.
+- `python3` (`3.9+`, stdlib only — zero `pip` packages; preinstalled
+  with Xcode Command Line Tools on macOS and standard Linux distros).
 
-The bundled `pr-watch.sh` fails fast (exit code 2) with a clear
-message if `gh` or `jq` is missing.
+The bundled `pr_watch.py` fails fast (exit code 2) with a clear
+message if `gh` is missing.
 
 **Platform support:** macOS and Linux are the tested baseline.
-Windows works under WSL2 or Git Bash; a PowerShell-native port of
-`pr-watch.sh` is not provided.
+Windows works under WSL2 or Git Bash with Python 3.9+ and `gh`; a
+native Windows lockfile/process-inspection port is not provided.
 
 ## Compatibility
 
@@ -72,7 +72,7 @@ designed for). Per-agent wakeup primitives:
 
 Hosts that wake the agent when a background command finishes (rather
 than per stdout line), such as Antigravity, pass `--exit-on-change`
-to `pr-watch.sh start` so the watcher exits `0` immediately after
+to `pr_watch.py start` so the watcher exits `0` immediately after
 emitting the first delta line (and Step 5 re-arms a fresh watch
 after the cycle). Hosts that lack both line-streaming and completion
 wakeups can fall back to persistent
@@ -160,7 +160,7 @@ pr-review-cycle/
 │   ├── default-review-rules.md
 │   └── example-review-rules.md
 ├── scripts/
-│   └── pr-watch.sh
+│   └── pr_watch.py
 └── tests/
     └── pr-watch.sh
 ```
