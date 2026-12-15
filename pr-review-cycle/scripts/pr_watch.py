@@ -2,9 +2,9 @@
 """pr_watch.py — manage a GitHub PR review-activity watch (Python 3.9+ stdlib only).
 
 Usage:
-  pr-watch.sh check <owner> <repo> <pr-number>
-  pr-watch.sh start [--exit-on-change] <owner> <repo> <pr-number> [budget-seconds]
-  pr-watch.sh stop  <owner> <repo> <pr-number>
+  pr_watch.py check <owner> <repo> <pr-number>
+  pr_watch.py start [--exit-on-change] <owner> <repo> <pr-number> [budget-seconds]
+  pr_watch.py stop  <owner> <repo> <pr-number>
 """
 from __future__ import annotations
 
@@ -231,15 +231,15 @@ def do_start(
         if arg == "--exit-on-change":
             exit_on_change = True
         elif arg.startswith("--"):
-            die(f"pr-watch.sh: unknown option '{arg}'")
+            die(f"pr_watch.py: unknown option '{arg}'")
         else:
             if budget_set:
-                die(f"pr-watch.sh: unexpected argument '{arg}'")
+                die(f"pr_watch.py: unexpected argument '{arg}'")
             budget_str = arg
             budget_set = True
 
     if not POS_INT_RE.fullmatch(budget_str):
-        die(f"pr-watch.sh: invalid budget '{budget_str}' (expected positive integer seconds, no leading zeros)")
+        die(f"pr_watch.py: invalid budget '{budget_str}' (expected positive integer seconds, no leading zeros)")
     budget = int(budget_str)
 
     raw_interval = os.environ.get("PR_WATCH_INTERVAL", "120")
@@ -332,10 +332,10 @@ def do_start(
 
 def main(argv: list[str]) -> int:
     if shutil.which("gh") is None:
-        die("pr-watch.sh: required dependency 'gh' not found on PATH")
+        die("pr_watch.py: required dependency 'gh' not found on PATH")
 
     if not argv or not argv[0]:
-        die("usage: pr-watch.sh <check|start|stop> <owner> <repo> <pr-number> [...]")
+        die("usage: pr_watch.py <check|start|stop> <owner> <repo> <pr-number> [...]")
 
     action = argv[0]
     rest = argv[1:]
@@ -345,15 +345,15 @@ def main(argv: list[str]) -> int:
         rest = rest[1:]
 
     if len(rest) < 3 or not rest[0] or not rest[1] or not rest[2]:
-        die("usage: pr-watch.sh <check|start|stop> <owner> <repo> <pr-number> [...]")
+        die("usage: pr_watch.py <check|start|stop> <owner> <repo> <pr-number> [...]")
 
     owner, repo, pr = rest[0], rest[1], rest[2]
     if not OWNER_RE.fullmatch(owner):
-        die(f"pr-watch.sh: invalid owner '{owner}' (expected GitHub login: alphanumeric and hyphen, no leading hyphen)")
+        die(f"pr_watch.py: invalid owner '{owner}' (expected GitHub login: alphanumeric and hyphen, no leading hyphen)")
     if not REPO_RE.fullmatch(repo):
-        die(f"pr-watch.sh: invalid repo '{repo}' (expected GitHub repo name: alphanumeric, period, underscore, hyphen)")
+        die(f"pr_watch.py: invalid repo '{repo}' (expected GitHub repo name: alphanumeric, period, underscore, hyphen)")
     if not POS_INT_RE.fullmatch(pr):
-        die(f"pr-watch.sh: invalid pr-number '{pr}' (expected positive integer, no leading zeros)")
+        die(f"pr_watch.py: invalid pr-number '{pr}' (expected positive integer, no leading zeros)")
 
     lockfile = Path(f"/tmp/pr-watch-{owner}-{repo}-{pr}.pid")
 
@@ -365,7 +365,7 @@ def main(argv: list[str]) -> int:
         return do_stop(owner, repo, pr, lockfile)
 
     print(f"Unknown action: {action}", file=sys.stderr)
-    print("Usage: pr-watch.sh <check|start|stop> <owner> <repo> <pr-number> [...]", file=sys.stderr)
+    print("Usage: pr_watch.py <check|start|stop> <owner> <repo> <pr-number> [...]", file=sys.stderr)
     return 1
 
 

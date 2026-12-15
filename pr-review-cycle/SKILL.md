@@ -45,18 +45,18 @@ that case).
 - `python3` (`3.9+`, stdlib only) — preinstalled with Xcode Command
   Line Tools on macOS and standard Linux distros.
 
-The bundled `scripts/pr-watch.sh` exits with code 2 if `gh` is
+The bundled `scripts/pr_watch.py` exits with code 2 if `gh` is
 missing. Platform support and host compatibility are covered in the
 repo README.
 
 ## Resolving the bundled script path
 
-`scripts/pr-watch.sh` ships alongside this `SKILL.md`, and its install
+`scripts/pr_watch.py` ships alongside this `SKILL.md`, and its install
 path varies by host (`~/.agents/skills/pr-review-cycle/`,
 `~/.claude/skills/pr-review-cycle/`, `.agents/skills/pr-review-cycle/`,
 etc.). Resolve it to an absolute path from this file's location and use
-that absolute path in every `bash` invocation below; never hardcode an
-agent-specific prefix.
+`python3 -B` with that absolute path in every invocation below; never
+hardcode an agent-specific prefix.
 
 ## Preflight: Confirm working context
 
@@ -93,7 +93,7 @@ uncommitted set.
 ## Step 0: Check PR state
 
 ```
-bash <absolute-path-to>/scripts/pr-watch.sh check <owner> <repo> <pr-number>
+python3 -B <absolute-path-to>/scripts/pr_watch.py check <owner> <repo> <pr-number>
 ```
 
 Single deterministic call. Combines the PR state lookup and the
@@ -310,7 +310,7 @@ and the actual `<owner>`, `<repo>`, `<n>` values; do not leave any
 > - Monitor for new reviewer activity (~1h watcher)
 > - Both — address then monitor
 > - Hold (no action; re-arm later with
->   `bash <path>/scripts/pr-watch.sh start <owner> <repo> <n>`)
+>   `python3 -B <path>/scripts/pr_watch.py start <owner> <repo> <n>`)
 >
 > Which would you like?"
 
@@ -326,11 +326,11 @@ Monitor paths:
 
 > "Watch armed for PR #<n> (1h budget). I'll surface any new
 > review activity here. To stop early:
-> `bash <path>/scripts/pr-watch.sh stop <owner> <repo> <n>`.
+> `python3 -B <path>/scripts/pr_watch.py stop <owner> <repo> <n>`.
 > Re-arm with a different window by asking."
 
 For **Hold**, no watcher is armed — say so explicitly (e.g. "no
-action taken; watcher off") and reuse the `pr-watch.sh start`
+action taken; watcher off") and reuse the `pr_watch.py start`
 command from the menu's Hold row as the re-arm reminder.
 
 ### Monitor Path Existing Feedback Check
@@ -376,7 +376,7 @@ Step 0 already exited because the PR was merged/closed.
 
 ### Arming the watch
 
-`pr-watch.sh start` polls every 120s (default budget `3600`s; pass a
+`pr_watch.py start` polls every 120s (default budget `3600`s; pass a
 custom duration in seconds as the fourth positional argument to `start`,
 immediately after `<pr>`, e.g. `... start acme web-app 39 1800`),
 emits one stdout line only when activity changes, self-deduplicates via
@@ -419,8 +419,8 @@ host has neither line streaming nor background-completion wakeups
 
 | Host agent | Wakeup primitive | Notes |
 | --- | --- | --- |
-| Claude Code | `Monitor` tool, `persistent: true`, `timeout_ms: 3600000` (`start` **without** `--exit-on-change`) | Each stdout line becomes a real-time notification while the watcher stays alive across multiple emits. Stop with `pr-watch.sh stop` (preferred), or `TaskStop` as a last resort. **Do not** use `Bash` with `run_in_background: true` (completion-only) when `Monitor` is available. |
-| Antigravity | `run_command` background task (`WaitMsBeforeAsync: 4000`, `IsDaemon: false`) with `start --exit-on-change` | `run_command` wakes the agent on process exit rather than per stdout line. `--exit-on-change` keeps polling in bash (baseline prints within the initial wait window) and exits `0` right after emitting the first delta line, waking the agent to auto-run Steps 1–3 and present Step 5 (where picking **Monitor** or **Both** re-arms the watch and runs the verification re-fetch across all three streams so activity during the Step 5 pause isn't folded into baseline). |
+| Claude Code | `Monitor` tool, `persistent: true`, `timeout_ms: 3600000` (`start` **without** `--exit-on-change`) | Each stdout line becomes a real-time notification while the watcher stays alive across multiple emits. Stop with `pr_watch.py stop` (preferred), or `TaskStop` as a last resort. **Do not** use `Bash` with `run_in_background: true` (completion-only) when `Monitor` is available. |
+| Antigravity | `run_command` background task (`WaitMsBeforeAsync: 4000`, `IsDaemon: false`) with `start --exit-on-change` | `run_command` wakes the agent on process exit rather than per stdout line. `--exit-on-change` keeps polling in the background (baseline prints within the initial wait window) and exits `0` right after emitting the first delta line, waking the agent to auto-run Steps 1–3 and present Step 5 (where picking **Monitor** or **Both** re-arms the watch and runs the verification re-fetch across all three streams so activity during the Step 5 pause isn't folded into baseline). |
 | Codex | Capture-only fallback (see below, `start` **without** `--exit-on-change`) | Neither line streaming nor cross-turn completion wakeups. Use the persistent `nohup … > log &` form (never `--exit-on-change`, which would stop recording after the first event); read the log when the user asks "anything new?" **Do not** run a blocking foreground `start` — it stalls the turn for the full budget. |
 
 Other hosts: use persistent `start` if the host streams stdout lines
@@ -434,7 +434,7 @@ Only when the host lacks both real-time stdout streaming and
 background-task completion wakeups:
 
 ```
-nohup bash <abs-path>/scripts/pr-watch.sh start <owner> <repo> <pr> [budget-seconds] \
+nohup python3 -B <abs-path>/scripts/pr_watch.py start <owner> <repo> <pr> [budget-seconds] \
   > /tmp/pr-watch-<owner>-<repo>-<pr>.log 2>&1 &
 ```
 
@@ -445,7 +445,7 @@ the operations contract but is **strictly worse** than active wakeups
 #### Stopping manually
 
 ```
-bash <abs-path>/scripts/pr-watch.sh stop <owner> <repo> <pr>
+python3 -B <abs-path>/scripts/pr_watch.py stop <owner> <repo> <pr>
 ```
 
 Step 0 also calls `stop` implicitly on merged/closed PRs as a

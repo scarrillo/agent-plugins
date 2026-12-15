@@ -38,7 +38,7 @@ SPEC: tuple[tuple[str, str, str, str], ...] = (
 
 SPEC_MAP: dict[str, tuple[str, str, str]] = {k: (d, r, desc) for k, d, r, desc in SPEC}
 EFFORT_SUFFIXES = ("-low", "-medium", "-high", "-xhigh", "-max")
-USAGE = "usage: settings.sh show | get KEY | source KEY | set KEY VALUE [--repo] | unset KEY [--repo] | path [--repo]"
+USAGE = "usage: settings.py show | get KEY | source KEY | set KEY VALUE [--repo] | unset KEY [--repo] | path [--repo]"
 
 
 def resolve_paths() -> tuple[Path, Path]:
@@ -85,16 +85,16 @@ def parse_env_file(path: Path) -> dict[str, str]:
 def validate(key: str, value: str) -> bool:
     _, pattern, _ = SPEC_MAP[key]
     if "\n" in value or "\r" in value:
-        print(f"settings.sh: invalid {key}: value must be a single line", file=sys.stderr)
+        print(f"settings.py: invalid {key}: value must be a single line", file=sys.stderr)
         return False
     if not re.fullmatch(pattern, value):
-        print(f"settings.sh: invalid {key}='{value}' (expected {pattern})", file=sys.stderr)
+        print(f"settings.py: invalid {key}='{value}' (expected {pattern})", file=sys.stderr)
         return False
     if key in ("AGY_MODEL", "AGY_MODEL_ORDER"):
         for fam in value.replace(",", " ").split():
             if fam.endswith(EFFORT_SUFFIXES):
                 print(
-                    f"settings.sh: invalid {key}='{value}': list model families "
+                    f"settings.py: invalid {key}='{value}': list model families "
                     "(e.g. gemini-3.8-flash) and set the effort with AGY_EFFORT",
                     file=sys.stderr,
                 )
@@ -111,7 +111,7 @@ def effective_from_maps(
         val = os.environ[key]
         if validate(key, val):
             return val, "env"
-        print(f"settings.sh: ignoring invalid environment override for {key}", file=sys.stderr)
+        print(f"settings.py: ignoring invalid environment override for {key}", file=sys.stderr)
     if key in repo_vals:
         val = repo_vals[key]
         if validate(key, val):
@@ -151,7 +151,7 @@ def write_key(mode: str, key: str, value: str, target: Path) -> bool:
             return False
 
     if not got_lock:
-        print(f"settings.sh: could not lock {target} (held by another writer)", file=sys.stderr)
+        print(f"settings.py: could not lock {target} (held by another writer)", file=sys.stderr)
         return False
 
     tmp_path: Path | None = None
@@ -176,7 +176,7 @@ def write_key(mode: str, key: str, value: str, target: Path) -> bool:
         try:
             lines = target.read_text(encoding="utf-8").splitlines(keepends=True)
         except OSError:
-            print(f"settings.sh: could not read {target}", file=sys.stderr)
+            print(f"settings.py: could not read {target}", file=sys.stderr)
             return False
 
         key_re = re.compile(rf"^[ \t]*{re.escape(key)}=")
@@ -230,7 +230,7 @@ def main(argv: list[str]) -> int:
     if cmd in ("get", "source"):
         key = args[0] if args else ""
         if key not in SPEC_MAP:
-            print(f"settings.sh: unknown key '{key}'", file=sys.stderr)
+            print(f"settings.py: unknown key '{key}'", file=sys.stderr)
             return 2
         val, src = effective_from_maps(key, parse_env_file(repo_file), parse_env_file(home_file))
         print(val if cmd == "get" else src)
@@ -239,11 +239,11 @@ def main(argv: list[str]) -> int:
     if cmd in ("set", "unset"):
         key = args[0] if args else ""
         if key not in SPEC_MAP:
-            print(f"settings.sh: unknown key '{key}'", file=sys.stderr)
+            print(f"settings.py: unknown key '{key}'", file=sys.stderr)
             return 2
         if cmd == "set":
             if len(args) < 2:
-                print("usage: settings.sh set KEY VALUE [--repo]", file=sys.stderr)
+                print("usage: settings.py set KEY VALUE [--repo]", file=sys.stderr)
                 return 2
             val = args[1]
             rest = args[2:]
@@ -254,7 +254,7 @@ def main(argv: list[str]) -> int:
             rest = args[1:]
         target = repo_file if (rest and rest[0] == "--repo") else home_file
         if not write_key(cmd, key, val, target):
-            print(f"settings.sh: could not write {target}", file=sys.stderr)
+            print(f"settings.py: could not write {target}", file=sys.stderr)
             return 1
         if cmd == "set":
             print(f"set {key}={val} in {target}")

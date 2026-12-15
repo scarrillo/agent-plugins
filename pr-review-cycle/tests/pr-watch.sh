@@ -3,7 +3,8 @@
 # usage: bash tests/pr-watch.sh
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
-WATCH="$HERE/../scripts/pr-watch.sh"
+PY=${PYTHON3_BIN:-$(command -v python3 2>/dev/null || echo /usr/bin/python3)}
+WATCH="$HERE/../scripts/pr_watch.py"
 TMP=$(mktemp -d) || exit 2
 OWNER="test-owner"
 REPO="test-repo"
@@ -89,14 +90,14 @@ echo "OPEN" > "$GH_STUB_STATE_FILE"
 
 # 1. Invalid budgets and unknown/extra args fail fast with exit 2.
 for bad in "" 0 060 30m -5 foo; do
-  PATH="$BIN:$PATH" bash "$WATCH" start "$OWNER" "$REPO" "$PR" "$bad" >/dev/null 2>&1
+  PATH="$BIN:$PATH" "$PY" -B "$WATCH" start "$OWNER" "$REPO" "$PR" "$bad" >/dev/null 2>&1
   rc=$?
   if [ "$rc" = 2 ]; then ok "rejects invalid budget '$bad'"
   else fail "rejects invalid budget '$bad'" "got rc=$rc, expected 2"; fi
 done
 for bad_args in "--bogus" "120 extra"; do
   # shellcheck disable=SC2086
-  PATH="$BIN:$PATH" bash "$WATCH" start "$OWNER" "$REPO" "$PR" $bad_args >/dev/null 2>&1
+  PATH="$BIN:$PATH" "$PY" -B "$WATCH" start "$OWNER" "$REPO" "$PR" $bad_args >/dev/null 2>&1
   rc=$?
   if [ "$rc" = 2 ]; then ok "rejects invalid args '$bad_args'"
   else fail "rejects invalid args '$bad_args'" "got rc=$rc, expected 2"; fi
@@ -104,13 +105,13 @@ done
 
 # 2. Unknown state with no lockfile.
 echo "FAIL" > "$GH_STUB_STATE_FILE"
-out=$(PATH="$BIN:$PATH" bash "$WATCH" check "$OWNER" "$REPO" "$PR")
+out=$(PATH="$BIN:$PATH" "$PY" -B "$WATCH" check "$OWNER" "$REPO" "$PR")
 if [ "$out" = "PR#$PR state=UNKNOWN, no active watch" ]; then ok "UNKNOWN with no lockfile"
 else fail "UNKNOWN with no lockfile" "got '$out'"; fi
 
 # 3. Unknown state cleans up dead and recycled-PID lockfiles.
 echo 999999 > "$LOCK"
-out=$(PATH="$BIN:$PATH" bash "$WATCH" check "$OWNER" "$REPO" "$PR")
+out=$(PATH="$BIN:$PATH" "$PY" -B "$WATCH" check "$OWNER" "$REPO" "$PR")
 if [ "$out" = "PR#$PR state=UNKNOWN, stale lockfile removed" ] && [ ! -f "$LOCK" ]; then
   ok "UNKNOWN removes dead lockfile"
 else
@@ -121,7 +122,7 @@ sleep 30 &
 OTHER_PID=$!
 [ "$USE_PS_SHIM" = 1 ] && printf 'sleep 30\n' > "$TMP/cmd-$OTHER_PID"
 echo "$OTHER_PID" > "$LOCK"
-out=$(PATH="$BIN:$PATH" bash "$WATCH" check "$OWNER" "$REPO" "$PR")
+out=$(PATH="$BIN:$PATH" "$PY" -B "$WATCH" check "$OWNER" "$REPO" "$PR")
 kill -9 "$OTHER_PID" 2>/dev/null; wait "$OTHER_PID" 2>/dev/null; OTHER_PID=""
 if [ "$out" = "PR#$PR state=UNKNOWN, stale lockfile removed" ] && [ ! -f "$LOCK" ]; then
   ok "UNKNOWN removes recycled-PID lockfile"
@@ -138,9 +139,9 @@ fi
 echo "OPEN" > "$GH_STUB_STATE_FILE"
 export GH_STUB_POLL_MARKER="$TMP/polled"
 rm -f "$GH_STUB_POLL_MARKER"
-PATH="$BIN:$PATH" bash "$WATCH" start "$OWNER" "$REPO" "$PR" 120 >"$TMP/watch.log" 2>&1 &
+PATH="$BIN:$PATH" "$PY" -B "$WATCH" start "$OWNER" "$REPO" "$PR" 120 >"$TMP/watch.log" 2>&1 &
 WATCH_PID=$!
-[ "$USE_PS_SHIM" = 1 ] && printf 'bash %s start %s %s %s 120\n' "$WATCH" "$OWNER" "$REPO" "$PR" > "$TMP/cmd-$WATCH_PID"
+[ "$USE_PS_SHIM" = 1 ] && printf '%s -B %s start %s %s %s 120\n' "$PY" "$WATCH" "$OWNER" "$REPO" "$PR" > "$TMP/cmd-$WATCH_PID"
 for _ in $(seq 1 50); do
   [ -f "$LOCK" ] && [ -f "$GH_STUB_POLL_MARKER" ] && break
   sleep 0.1
@@ -153,7 +154,7 @@ else
   fail "watcher started and completed initial poll" "lock=$([ -f "$LOCK" ] && echo y || echo n) polled=$([ -f "$TMP/polled" ] && echo y || echo n)"
 fi
 
-PATH="$BIN:$PATH" bash "$WATCH" start "$OWNER" "$REPO" "$PR" 30m >/dev/null 2>&1
+PATH="$BIN:$PATH" "$PY" -B "$WATCH" start "$OWNER" "$REPO" "$PR" 30m >/dev/null 2>&1
 if kill -0 "$WATCH_PID" 2>/dev/null && [ "$(cat "$LOCK" 2>/dev/null)" = "$WATCH_PID" ]; then
   ok "invalid budget start leaves running watcher alive"
 else
@@ -161,14 +162,14 @@ else
 fi
 
 echo "FAIL" > "$GH_STUB_STATE_FILE"
-out=$(PATH="$BIN:$PATH" bash "$WATCH" check "$OWNER" "$REPO" "$PR")
+out=$(PATH="$BIN:$PATH" "$PY" -B "$WATCH" check "$OWNER" "$REPO" "$PR")
 if [ "$out" = "PR#$PR state=UNKNOWN, active watch preserved (pid=$WATCH_PID)" ] && kill -0 "$WATCH_PID" 2>/dev/null && [ -f "$LOCK" ]; then
   ok "UNKNOWN check preserves active watcher"
 else
   fail "UNKNOWN check preserves active watcher" "got '$out'"
 fi
 
-out=$(PS_SHIM_BLOCK=1 PATH="$NOBIN:$BIN:$PATH" bash "$WATCH" check "$OWNER" "$REPO" "$PR")
+out=$(PS_SHIM_BLOCK=1 PATH="$NOBIN:$BIN:$PATH" "$PY" -B "$WATCH" check "$OWNER" "$REPO" "$PR")
 if [ "$out" = "PR#$PR state=UNKNOWN, active watch preserved (pid=$WATCH_PID)" ] && kill -0 "$WATCH_PID" 2>/dev/null && [ -f "$LOCK" ]; then
   ok "UNKNOWN check preserves active watcher when ps is blocked"
 else
@@ -176,7 +177,7 @@ else
 fi
 
 echo "MERGED" > "$GH_STUB_STATE_FILE"
-out=$(PATH="$BIN:$PATH" bash "$WATCH" check "$OWNER" "$REPO" "$PR")
+out=$(PATH="$BIN:$PATH" "$PY" -B "$WATCH" check "$OWNER" "$REPO" "$PR")
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
   kill -0 "$WATCH_PID" 2>/dev/null || break
   sleep 0.1
@@ -194,9 +195,9 @@ printf '[]\n' > "$GH_STUB_ISS_FILE"
 echo "OPEN" > "$GH_STUB_STATE_FILE"
 export GH_STUB_POLL_MARKER="$TMP/polled-persist"
 rm -f "$GH_STUB_POLL_MARKER"
-PR_WATCH_INTERVAL=1 PATH="$BIN:$PATH" bash "$WATCH" start "$OWNER" "$REPO" "$PR" 30 >"$TMP/persist.log" 2>&1 &
+PR_WATCH_INTERVAL=1 PATH="$BIN:$PATH" "$PY" -B "$WATCH" start "$OWNER" "$REPO" "$PR" 30 >"$TMP/persist.log" 2>&1 &
 WATCH_PID=$!
-[ "$USE_PS_SHIM" = 1 ] && printf 'bash %s start %s %s %s 30\n' "$WATCH" "$OWNER" "$REPO" "$PR" > "$TMP/cmd-$WATCH_PID"
+[ "$USE_PS_SHIM" = 1 ] && printf '%s -B %s start %s %s %s 30\n' "$PY" "$WATCH" "$OWNER" "$REPO" "$PR" > "$TMP/cmd-$WATCH_PID"
 for _ in $(seq 1 50); do [ -f "$LOCK" ] && [ -f "$GH_STUB_POLL_MARKER" ] && break; sleep 0.1; done
 export GH_STUB_POLL_MARKER=""
 
@@ -212,7 +213,7 @@ if kill -0 "$WATCH_PID" 2>/dev/null \
 else
   fail "persistent start stays alive across multiple emits (Claude mode)" "alive=$(kill -0 "$WATCH_PID" 2>/dev/null && echo y || echo n) log=$(tr '\n' '|' < "$TMP/persist.log")"
 fi
-PATH="$BIN:$PATH" bash "$WATCH" stop "$OWNER" "$REPO" "$PR" >/dev/null 2>&1
+PATH="$BIN:$PATH" "$PY" -B "$WATCH" stop "$OWNER" "$REPO" "$PR" >/dev/null 2>&1
 for _ in $(seq 1 20); do kill -0 "$WATCH_PID" 2>/dev/null || break; sleep 0.1; done
 WATCH_PID=""
 
@@ -222,9 +223,9 @@ printf '[{"user":{"login":"bot"}}]\n' > "$GH_STUB_ISS_FILE"
 echo "OPEN" > "$GH_STUB_STATE_FILE"
 export GH_STUB_POLL_MARKER="$TMP/polled-once"
 rm -f "$GH_STUB_POLL_MARKER"
-PR_WATCH_INTERVAL=1 PATH="$BIN:$PATH" bash "$WATCH" start --exit-on-change "$OWNER" "$REPO" "$PR" 30 >"$TMP/once.log" 2>&1 &
+PR_WATCH_INTERVAL=1 PATH="$BIN:$PATH" "$PY" -B "$WATCH" start --exit-on-change "$OWNER" "$REPO" "$PR" 30 >"$TMP/once.log" 2>&1 &
 WATCH_PID=$!
-[ "$USE_PS_SHIM" = 1 ] && printf 'bash %s start --exit-on-change %s %s %s 30\n' "$WATCH" "$OWNER" "$REPO" "$PR" > "$TMP/cmd-$WATCH_PID"
+[ "$USE_PS_SHIM" = 1 ] && printf '%s -B %s start --exit-on-change %s %s %s 30\n' "$PY" "$WATCH" "$OWNER" "$REPO" "$PR" > "$TMP/cmd-$WATCH_PID"
 for _ in $(seq 1 50); do [ -f "$LOCK" ] && [ -f "$GH_STUB_POLL_MARKER" ] && break; sleep 0.1; done
 export GH_STUB_POLL_MARKER=""
 
@@ -235,7 +236,7 @@ else
 fi
 
 echo "FAIL" > "$GH_STUB_STATE_FILE"
-out=$(PATH="$BIN:$PATH" bash "$WATCH" check "$OWNER" "$REPO" "$PR")
+out=$(PATH="$BIN:$PATH" "$PY" -B "$WATCH" check "$OWNER" "$REPO" "$PR")
 echo "OPEN" > "$GH_STUB_STATE_FILE"
 if [ "$out" = "PR#$PR state=UNKNOWN, active watch preserved (pid=$WATCH_PID)" ]; then
   ok "is_our_watcher recognizes start --exit-on-change"
@@ -262,7 +263,7 @@ fi
 # 7. Multi-page `--paginate` concatenation + `self_login` filtering + budget elapse terminal line.
 printf '[{"user":{"login":"stub-self"}},{"user":{"login":"page1"}}]\n[{"user":{"login":"page2"}}]\n' > "$GH_STUB_ISS_FILE"
 echo "OPEN" > "$GH_STUB_STATE_FILE"
-PR_WATCH_INTERVAL=1 PATH="$BIN:$PATH" bash "$WATCH" start "$OWNER" "$REPO" "$PR" 1 >"$TMP/budget.log" 2>&1
+PR_WATCH_INTERVAL=1 PATH="$BIN:$PATH" "$PY" -B "$WATCH" start "$OWNER" "$REPO" "$PR" 1 >"$TMP/budget.log" 2>&1
 budget_rc=$?
 if [ "$budget_rc" = 0 ] && [ ! -f "$LOCK" ] \
    && grep -q "^PR#$PR baseline: 2 existing event(s) at arm time — reviews=0 rev_comments=0 iss_comments=2 — recent: page1,page2$" "$TMP/budget.log" \

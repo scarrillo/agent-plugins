@@ -23,7 +23,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import settings  # noqa: E402
 
-USAGE = "usage: review-fanout.sh [--adversarial] <session-dir> <member>..."
+USAGE = "usage: review_fanout.py [--adversarial] <session-dir> <member>..."
 SUSPICIOUS_BASE_RE = re.compile(r"[\$`;|&<>()]")
 AGY_DEFAULT_DENY = (
     "command(*)",
@@ -393,10 +393,10 @@ def main(argv: list[str]) -> int:
     session = Path(argv[idx])
     members = argv[idx + 1 :]
     if not members:
-        die("review-fanout.sh: no members given")
+        die("review_fanout.py: no members given")
     target_env_path = session / "target.env"
     if not target_env_path.is_file():
-        die(f"review-fanout.sh: missing {target_env_path}")
+        die(f"review_fanout.py: missing {target_env_path}")
 
     tenv = read_target_env(target_env_path)
     mode = tenv.get("MODE") or "uncommitted"
@@ -404,11 +404,11 @@ def main(argv: list[str]) -> int:
     codex_native = (tenv.get("CODEX_NATIVE") or "0") == "1"
     adversarial = cli_adversarial or tenv.get("ADVERSARIAL") or "0"
     if adversarial not in ("0", "1"):
-        die(f"review-fanout.sh: ADVERSARIAL must be 0 or 1 (got '{adversarial}')")
+        die(f"review_fanout.py: ADVERSARIAL must be 0 or 1 (got '{adversarial}')")
     is_adversarial = adversarial == "1"
 
     if base_ref.startswith("-") or SUSPICIOUS_BASE_RE.search(base_ref):
-        die(f"review-fanout.sh: refusing suspicious BASE_REF: {base_ref}")
+        die(f"review_fanout.py: refusing suspicious BASE_REF: {base_ref}")
 
     reasons: list[str] = []
     focus_path = session / "focus.md"
@@ -436,7 +436,7 @@ def main(argv: list[str]) -> int:
     resolved = settings.resolve_all()
     timeout_str = resolved["REVIEW_TIMEOUT"][0]
     if not timeout_str.isdigit() or int(timeout_str) <= 0:
-        die(f"review-fanout.sh: REVIEW_TIMEOUT must be a positive integer (got '{timeout_str}')")
+        die(f"review_fanout.py: REVIEW_TIMEOUT must be a positive integer (got '{timeout_str}')")
     timeout_sec = int(timeout_str)
 
     claude_model, _ = resolved["CLAUDE_MODEL"]
@@ -452,7 +452,7 @@ def main(argv: list[str]) -> int:
 
     dups = sorted({m for m in members if members.count(m) > 1})
     if dups:
-        die(f"review-fanout.sh: duplicate member(s): {' '.join(dups)} ")
+        die(f"review_fanout.py: duplicate member(s): {' '.join(dups)} ")
 
     prompts_dir = session / "prompts"
     missing = [
@@ -460,8 +460,8 @@ def main(argv: list[str]) -> int:
     ]
     if missing:
         present = " ".join(sorted(p.name for p in prompts_dir.iterdir())) if prompts_dir.is_dir() else ""
-        print(f"review-fanout.sh: missing or empty prompt file for: {' '.join(missing)}", file=sys.stderr)
-        print(f"review-fanout.sh: prompts present: {present}", file=sys.stderr)
+        print(f"review_fanout.py: missing or empty prompt file for: {' '.join(missing)}", file=sys.stderr)
+        print(f"review_fanout.py: prompts present: {present}", file=sys.stderr)
         return 2
 
     os.umask(0o077)
@@ -470,7 +470,7 @@ def main(argv: list[str]) -> int:
         (session / "logs").mkdir(parents=True, exist_ok=True, mode=0o700)
         os.chmod(session, 0o700)
     except OSError:
-        die(f"review-fanout.sh: cannot create an owner-only session directory at {session}")
+        die(f"review_fanout.py: cannot create an owner-only session directory at {session}")
 
     status_path = session / "status.md"
     status_path.write_text("", encoding="utf-8")
@@ -498,7 +498,7 @@ def main(argv: list[str]) -> int:
             append_status(f"{m}\tcancelled\t0s\tunknown\t{rf}\n")
             return
         if not pf.is_file():
-            lf.write_text(f"review-fanout.sh: no prompt for {m} at {pf}\n", encoding="utf-8")
+            lf.write_text(f"review_fanout.py: no prompt for {m} at {pf}\n", encoding="utf-8")
             append_status(f"{m}\tno prompt\t0s\tunknown\t{rf}\n")
             return
 
@@ -521,7 +521,7 @@ def main(argv: list[str]) -> int:
                     cmd.append("--uncommitted")
                     rc, _ = runner.run(cmd, timeout_sec, stdout_path=rf, stderr_path=lf)
                 elif not base_ref:
-                    lf.write_text(f"review-fanout.sh: CODEX_NATIVE=1 with MODE={mode} needs BASE_REF in target.env\n", encoding="utf-8")
+                    lf.write_text(f"review_fanout.py: CODEX_NATIVE=1 with MODE={mode} needs BASE_REF in target.env\n", encoding="utf-8")
                     rc = 1
                 else:
                     cmd.extend(["--base", base_ref])
@@ -532,7 +532,7 @@ def main(argv: list[str]) -> int:
                 lf.write_text("", encoding="utf-8")
                 if codex_override_reasons:
                     lf.write_text(
-                        f"review-fanout.sh: CODEX_NATIVE=1 overridden to 0 ({codex_override_reasons})\n",
+                        f"review_fanout.py: CODEX_NATIVE=1 overridden to 0 ({codex_override_reasons})\n",
                         encoding="utf-8",
                     )
                 eff = "high" if (is_adversarial and codex_effort_src == "default") else codex_effort
@@ -628,7 +628,7 @@ def main(argv: list[str]) -> int:
                     elif rem <= 0 or (mrc == 142 and disc_to == timeout_sec):
                         agy_go = 142
                         with lf.open("a", encoding="utf-8") as lfh:
-                            lfh.write(f"review-fanout.sh: agy models timed out; member timeout ({timeout_sec}s) exhausted\n")
+                            lfh.write(f"review_fanout.py: agy models timed out; member timeout ({timeout_sec}s) exhausted\n")
                     elif mrc == 0 and avail.strip():
                         picked_fam = agy_pick(avail, agy_effort_cfg, order)
                         if picked_fam:
@@ -648,7 +648,7 @@ def main(argv: list[str]) -> int:
                             offered_ids = "\n".join(ln.split("\t", 1)[0] for ln in avail.splitlines() if ln)
                             with lf.open("a", encoding="utf-8") as lfh:
                                 lfh.write(
-                                    f"review-fanout.sh: no AGY_MODEL_ORDER family ({agy_model_order}) "
+                                    f"review_fanout.py: no AGY_MODEL_ORDER family ({agy_model_order}) "
                                     f"is offered at effort {agy_effort_cfg}. agy offers:\n{offered_ids}\n"
                                 )
                             problem_path.write_text(
@@ -659,11 +659,11 @@ def main(argv: list[str]) -> int:
                         agy_model = order[0]
                         agy_how = "first of AGY_MODEL_ORDER; agy models failed"
                         with lf.open("a", encoding="utf-8") as lfh:
-                            lfh.write(f"review-fanout.sh: agy models failed (exit {mrc}); trying {agy_model}\n")
+                            lfh.write(f"review_fanout.py: agy models failed (exit {mrc}); trying {agy_model}\n")
 
             if agy_go == 0:
                 with lf.open("a", encoding="utf-8") as lfh:
-                    lfh.write(f"review-fanout.sh: antigravity model: {agy_model or 'agy default'}/{agy_eff} ({agy_how})\n")
+                    lfh.write(f"review_fanout.py: antigravity model: {agy_model or 'agy default'}/{agy_eff} ({agy_how})\n")
 
             if agy_go != 0:
                 rc = agy_go
@@ -672,7 +672,7 @@ def main(argv: list[str]) -> int:
                     deny_json = agy_deny_settings()
                 except Exception as exc:  # pragma: no cover
                     with lf.open("a", encoding="utf-8") as lfh:
-                        lfh.write(f"review-fanout.sh: could not build the antigravity deny settings ({exc}); not launching\n")
+                        lfh.write(f"review_fanout.py: could not build the antigravity deny settings ({exc}); not launching\n")
                     rc = 1
                 else:
                     prompt_text = pf.read_text(encoding="utf-8", errors="replace")
@@ -692,7 +692,7 @@ def main(argv: list[str]) -> int:
                     ]
                     rc, _ = runner.run(cmd, max(rem, 1), stdout_path=lf_json, stderr_path=lf, append_stderr=True)
         else:
-            lf.write_text(f"review-fanout.sh: unknown member '{m}'\n", encoding="utf-8")
+            lf.write_text(f"review_fanout.py: unknown member '{m}'\n", encoding="utf-8")
             rc = 1
 
         model = "unknown"

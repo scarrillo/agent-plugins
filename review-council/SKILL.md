@@ -18,7 +18,7 @@ SELF's own CLI **is** a member: a `claude -p` / `codex review` process has no ac
 
 **0. Parse.** From `$ARGUMENTS` or the user's message, all optional: a target (`uncommitted`, `unpushed` (alias `local`), `branch`, `pr 123` / `#123` / PR URL), `--base <ref>`, `--criteria [<path>]` and `--adversarial` (both strictly opt-in: never enable unless explicitly requested on this run), `--wait` / `--background`, member names ("just codex"), focus text ("focus on concurrency"), and per-run setting overrides ("copilot at intelligence", "pin copilot to gpt-5.6-sol", "timeout 20 minutes") — see **Settings**. For settings requests ("review council settings", "always run in background", "default copilot to intelligence"), go to **Settings** instead of running a review. SELF = the product you run in (Claude Code → `claude`, Codex → `codex`, Copilot CLI → `copilot`, Antigravity → `antigravity`). `$SKILL_DIR` = the directory containing this file.
 
-**1. Detect members.** Every CLI in the table below whose binary exists (`command -v`) and answers `--version` within ~15s. Include SELF. Each member at most once (`review-fanout.sh` refuses duplicates). If the user named members, use only those; otherwise if the `MEMBERS` setting is non-empty, use that list (minus anything not installed). If none are available, say so and stop — never substitute your own review for the council's and never fake a member.
+**1. Detect members.** Every CLI in the table below whose binary exists (`command -v`) and answers `--version` within ~15s. Include SELF. Each member at most once (`review_fanout.py` refuses duplicates). If the user named members, use only those; otherwise if the `MEMBERS` setting is non-empty, use that list (minus anything not installed). If none are available, say so and stop — never substitute your own review for the council's and never fake a member.
 
 **2. Choose the target.** If the message didn't name one, `AskUserQuestion` once. Each option is defined by its **base**, i.e. what the review compares against; use these labels and descriptions verbatim so the difference is visible in the prompt:
 
@@ -37,20 +37,20 @@ Resolve it with the commands in **Targets** below. For `pr <N>`, inspect `state`
 
 - `target.md` — everything a reviewer needs to know about *what* and *why* (layout below).
 - `diff.patch` — the full diff for the target.
-- `criteria.md` — **only when `--criteria [<path>]` was explicitly requested**: run `bash "$SKILL_DIR/scripts/criteria.sh" <--pr <N|URL> for pr targets, else --base <HEAD for uncommitted, else $BASE_REF>> [<path>] > "$SESSION/criteria.md" || stop and tell the user`. With no `<path>`, `criteria.sh` loads `$SKILL_DIR/rules/default-review-rules.md` and merges `review-rules.md` (or legacy `review-cycle-rules.md`) from that trusted base commit/PR base repo via frontmatter `mode: append` (default) or `mode: replace`; with `<path>`, it uses `<path>` standalone unless its frontmatter sets `mode: append`. Omit `criteria.md` when `--criteria` was not requested.
+- `criteria.md` — **only when `--criteria [<path>]` was explicitly requested**: run `python3 -B "$SKILL_DIR/scripts/criteria.py" <--pr <N|URL> for pr targets, else --base <HEAD for uncommitted, else $BASE_REF>> [<path>] > "$SESSION/criteria.md" || stop and tell the user`. With no `<path>`, `criteria.py` loads `$SKILL_DIR/rules/default-review-rules.md` and merges `review-rules.md` (or legacy `review-cycle-rules.md`) from that trusted base commit/PR base repo via frontmatter `mode: append` (default) or `mode: replace`; with `<path>`, it uses `<path>` standalone unless its frontmatter sets `mode: append`. Omit `criteria.md` when `--criteria` was not requested.
 - `focus.md` — the user's focus text, verbatim, if any.
 - `target.env` — `MODE=uncommitted|unpushed|branch|pr`, `BASE_REF=…`, `CODEX_NATIVE=0|1`, `ADVERSARIAL=0|1` (`1` only when `--adversarial` was explicitly passed; plain `KEY=value` lines, never sourced).
-- `prompts/<member>.md` — one per member, from the template below. Write them in a loop over the member names (quote nothing that should split; in zsh an unquoted `$MEMBERS` is one word), then check that `ls "$SESSION/prompts"` lists exactly the members. `review-fanout.sh` refuses to start if any named member lacks a prompt.
+- `prompts/<member>.md` — one per member, from the template below. Write them in a loop over the member names (quote nothing that should split; in zsh an unquoted `$MEMBERS` is one word), then check that `ls "$SESSION/prompts"` lists exactly the members. `review_fanout.py` refuses to start if any named member lacks a prompt.
 
 **4. Size → wait or background.** Count changed files (`--stat`). If `--wait` or `--background` was given, don't ask. Else if `RUN_MODE` is `wait` or `background`, use it without asking. Otherwise (`ask`) recommend **Wait** only for a tiny change (1–2 files, no untracked directories) and **Background** in every other case, then `AskUserQuestion` once with the recommended option first and suffixed `(Recommended)`.
 
 **5. Fan out.** From the project directory:
 
 ```bash
-bash "$SKILL_DIR/scripts/review-fanout.sh" [--adversarial] "$SESSION" <members...>
+python3 -B "$SKILL_DIR/scripts/review_fanout.py" [--adversarial] "$SESSION" <members...>
 ```
 
-Per-run overrides from step 0 go in the environment of that one command, e.g. `COPILOT_AUTO_TIER=intelligence REVIEW_TIMEOUT=1200 bash …`. Everything else comes from the settings files or the built-in defaults.
+Per-run overrides from step 0 go in the environment of that one command, e.g. `COPILOT_AUTO_TIER=intelligence REVIEW_TIMEOUT=1200 python3 -B …`. Everything else comes from the settings files or the built-in defaults.
 
 Foreground: run it and wait. Background: run that same command as a background shell task, tell the user "Review council running in the background — session `$SESSION`; I'll report when it finishes", add "Council is reviewing uncommitted work; edits may affect the results." when `CODEX_NATIVE=1`, and stop for this turn. When the background task completes (or the user asks for status), read `$SESSION/status.md`. A member marked `timeout`, `cancelled`, `exit N`, `empty reply`, `agy …`, `claude …`, or `copilot …` is reported as "no reply" with the status line; the review continues with the others.
 
@@ -93,7 +93,7 @@ UP=$(git rev-parse --abbrev-ref --symbolic-full-name @{u} 2>/dev/null) && git fe
 | whole branch vs. main | `branch` | `origin/$DEFAULT`, or `--base` | same as above | same as above | same rule as `unpushed` |
 | PR N | `pr` | `origin/<baseRefName>` | `gh pr diff N` | `gh pr view N --json number,title,body,url,author,state,isDraft,baseRefName,headRefName,headRefOid,additions,deletions,changedFiles,commits` (bail if `state` is `MERGED` or `CLOSED` unless explicitly requested); plus `gh issue view <n> --json title,body` for the first issue the body references (`#n`, `closes #n`, or an issue URL in the same repo), if any | always `0`: on a fork checkout `origin/<base>` is the fork's branch, not upstream's, so native Codex could diff the wrong base |
 
-`CODEX_NATIVE=1` runs Codex's built-in reviewer against live git state (same engine as `/codex:review`); `0` reviews the packet in a read-only sandbox. Native mode is only valid when live git state **is** the packet and no custom prompt sections apply, because `codex review` diffs the working tree against the base and rejects custom prompts alongside `--uncommitted`/`--base`. `review-fanout.sh` snapshots the tree before and after a native run and appends `(working tree changed during review)` if it moved — note that in your report and weight Codex's findings accordingly. Force `0` whenever `focus.md` or `criteria.md` is non-empty, `ADVERSARIAL=1` (`review-fanout.sh` enforces all three as a backstop), or any hunk was redacted (see Rules).
+`CODEX_NATIVE=1` runs Codex's built-in reviewer against live git state (same engine as `/codex:review`); `0` reviews the packet in a read-only sandbox. Native mode is only valid when live git state **is** the packet and no custom prompt sections apply, because `codex review` diffs the working tree against the base and rejects custom prompts alongside `--uncommitted`/`--base`. `review_fanout.py` snapshots the tree before and after a native run and appends `(working tree changed during review)` if it moved — note that in your report and weight Codex's findings accordingly. Force `0` whenever `focus.md` or `criteria.md` is non-empty, `ADVERSARIAL=1` (`review_fanout.py` enforces all three as a backstop), or any hunk was redacted (see Rules).
 
 **`target.md` layout** (plain text; omit sections that don't apply):
 
@@ -120,7 +120,7 @@ Stats: <N files, +A/−D>
 
 ## Member CLIs
 
-`review-fanout.sh` invokes each member read-only. For exact manual CLI flags and sandbox rationale, read [references/member-clis.md](references/member-clis.md).
+`review_fanout.py` invokes each member read-only. For exact manual CLI flags and sandbox rationale, read [references/member-clis.md](references/member-clis.md).
 
 | member | binary | standard mode | `--adversarial` CLI toggle (when not explicitly overridden) |
 |---|---|---|---|
@@ -183,7 +183,7 @@ You are reviewing, not fixing. Do NOT edit files, run state-changing commands, o
 
 ## Settings
 
-Persistent defaults live in plain `KEY=value` files, read as data by `scripts/settings.sh` (never sourced). Precedence, highest first: environment variable for this run → `<repo>/.council/review-council.env` → `~/.council/review-council.env` → built-in default.
+Persistent defaults live in plain `KEY=value` files, read as data by `scripts/settings.py` (never sourced). Precedence, highest first: environment variable for this run → `<repo>/.council/review-council.env` → `~/.council/review-council.env` → built-in default.
 
 | key | default | meaning |
 |---|---|---|
@@ -202,10 +202,10 @@ Persistent defaults live in plain `KEY=value` files, read as data by `scripts/se
 | `AGY_MODEL_ORDER` | `gemini-4-neon, gemini-4-carbon, gemini-3.8-flash` | families `AGY_MODEL=auto` tries, in order; effort suffixes are rejected |
 | `AGY_EFFORT` | `high` | antigravity `--effort`: low, medium, high, xhigh, max. Not every family offers every level (`gemini-4-carbon` stops at `high`); agy rejects unsupported ones |
 
-Commands (`$SKILL_DIR/scripts/settings.sh`): `show` (effective values + source), `get KEY`, `source KEY`, `set KEY VALUE [--repo]`, `unset KEY [--repo]`, `path [--repo]`. Values are validated at every layer; invalid values are ignored with a warning.
+Commands (`python3 -B "$SKILL_DIR/scripts/settings.py"`): `show` (effective values + source), `get KEY`, `source KEY`, `set KEY VALUE [--repo]`, `unset KEY [--repo]`, `path [--repo]`. Values are validated at every layer; invalid values are ignored with a warning.
 
 **Lead flow for settings requests.**
-- "review council settings" / "show settings" → run `settings.sh show` and present the table. If the user wants changes without naming keys, `AskUserQuestion` with the top keys (run mode, members, Copilot tier/model) and apply with `set`.
+- "review council settings" / "show settings" → run `python3 -B "$SKILL_DIR/scripts/settings.py" show` and present the table. If the user wants changes without naming keys, `AskUserQuestion` with the top keys (run mode, members, Copilot tier/model) and apply with `set`.
 - A specific ask ("always run in background", "default copilot to intelligence") → one `set` per key, then show the resulting line. Use `--repo` only when requested for this repo/project; mention that the repo file is tracked in git.
 - A per-run phrase inside a review request ("copilot at intelligence this time") → environment override on the fan-out command only; do not write a file.
 - Never silently change a persisted setting as a side effect of a review.
