@@ -14,7 +14,7 @@ SELF's own CLI **is** a member: a `claude -p` / `codex review` process has no ac
 
 ## Protocol
 
-**Fast path (`--help` / `help` / `-h` / `?` / "review council options"):** Run **one** sandboxed command — `bash "$SKILL_DIR/scripts/help.sh"` — output its stdout **verbatim as your entire reply**, and stop immediately. Do NOT probe CLI `--version`s, run `git fetch`, inspect files, or add commentary.
+**Fast path (`--help` / `help` / `-h` / `?` / "review council options"):** Read `$SKILL_DIR/references/help.md` (one `Read` call — no shell commands, CLI `--version` probes, `git fetch`, or repo exploration), output its contents verbatim, and stop immediately.
 
 **0. Parse.** From `$ARGUMENTS` or the user's message, all optional: a target (`uncommitted`, `unpushed` (alias `local`), `branch`, `pr 123` / `#123` / PR URL), `--base <ref>`, `--criteria [<path>]` and `--adversarial` (both strictly opt-in: never enable unless explicitly requested on this run), `--wait` / `--background`, member names ("just codex"), focus text ("focus on concurrency"), and per-run setting overrides ("copilot at intelligence", "pin copilot to gpt-5.6-sol", "timeout 20 minutes") — see **Settings**. For settings requests ("review council settings", "always run in background", "default copilot to intelligence"), go to **Settings** instead of running a review. SELF = the product you run in (Claude Code → `claude`, Codex → `codex`, Copilot CLI → `copilot`, Antigravity → `antigravity`). `$SKILL_DIR` = the directory containing this file.
 
@@ -202,7 +202,7 @@ Persistent defaults live in plain `KEY=value` files, read as data by `scripts/se
 | `AGY_MODEL_ORDER` | `gemini-4-neon, gemini-4-carbon, gemini-3.8-flash` | families `AGY_MODEL=auto` tries, in order; effort suffixes are rejected |
 | `AGY_EFFORT` | `high` | antigravity `--effort`: low, medium, high, xhigh, max. Not every family offers every level (`gemini-4-carbon` stops at `high`); agy rejects unsupported ones |
 
-Commands (`$SKILL_DIR/scripts/settings.sh`): `show` (effective values + source), `get KEY`, `source KEY`, `overrides`, `set KEY VALUE [--repo]`, `unset KEY [--repo]`, `path [--repo]`. Values are validated at every layer; invalid values are ignored with a warning.
+Commands (`$SKILL_DIR/scripts/settings.sh`): `show` (effective values + source), `get KEY`, `source KEY`, `set KEY VALUE [--repo]`, `unset KEY [--repo]`, `path [--repo]`. Values are validated at every layer; invalid values are ignored with a warning.
 
 **Lead flow for settings requests.**
 - "review council settings" / "show settings" → run `settings.sh show` and present the table. If the user wants changes without naming keys, `AskUserQuestion` with the top keys (run mode, members, Copilot tier/model) and apply with `set`.

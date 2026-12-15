@@ -101,14 +101,6 @@ case $cmd in
   source)
     known_key "${1:-}" || { echo "settings.sh: unknown key '${1:-}'" >&2; exit 2; }
     effective "$1" | cut -f2 ;;
-  overrides)
-    out=""
-    for k in $(spec_keys); do
-      line=$(effective "$k"); v=${line%$'\t'*}; src=${line##*$'\t'}
-      [ "$src" = default ] && continue
-      out="${out:+$out, }$k=${v:-(empty)} ($src)"
-    done
-    [ -n "$out" ] && printf '%s\n' "$out" || true ;;
   set|unset)
     k=${1:-}; known_key "$k" || { echo "settings.sh: unknown key '$k'" >&2; exit 2; }
     if [ "$cmd" = set ]; then [ $# -ge 2 ] || { echo "usage: settings.sh set KEY VALUE [--repo]" >&2; exit 2; }; v=$2; shift 2; validate "$k" "$v" || exit 2
@@ -117,6 +109,6 @@ case $cmd in
     write_key "$cmd" "$k" "$v" "$f" || { echo "settings.sh: could not write $f" >&2; exit 1; }
     if [ "$cmd" = set ]; then echo "set $k=$v in $f"; else echo "unset $k in $f"; fi ;;
   path) f=$HOME_FILE; [ "${1:-}" = --repo ] && f=$REPO_FILE; echo "$f" ;;
-  --help|-h|help) echo "usage: settings.sh show | get KEY | source KEY | overrides | set KEY VALUE [--repo] | unset KEY [--repo] | path [--repo]" ;;
-  *) echo "usage: settings.sh show | get KEY | source KEY | overrides | set KEY VALUE [--repo] | unset KEY [--repo] | path [--repo]" >&2; exit 2 ;;
+  --help|-h|help) echo "usage: settings.sh show | get KEY | source KEY | set KEY VALUE [--repo] | unset KEY [--repo] | path [--repo]" ;;
+  *) echo "usage: settings.sh show | get KEY | source KEY | set KEY VALUE [--repo] | unset KEY [--repo] | path [--repo]" >&2; exit 2 ;;
 esac

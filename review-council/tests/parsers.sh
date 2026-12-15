@@ -53,39 +53,20 @@ clean_env() {
   export REVIEW_COUNCIL_HOME_FILE="$TMP/empty.env"
 }
 
+# references/help.md: static Quick Reference used by the --help fast path.
+HELP_DOC="$HERE/../references/help.md"
+if [ -s "$HELP_DOC" ] \
+   && grep -q -- "Quick Reference" "$HELP_DOC" \
+   && grep -q -- "--help" "$HELP_DOC" \
+   && grep -q -- "--criteria" "$HELP_DOC" \
+   && grep -q -- "--adversarial" "$HELP_DOC" \
+   && grep -q -- "settings" "$HELP_DOC"; then
+  echo "ok    references/help.md covers Quick Reference targets and flags"
+else
+  echo "FAIL  references/help.md missing required sections"; fails=$((fails + 1))
+fi
+
 # settings.sh: AGY_MODEL_ORDER holds families only; CLAUDE_EFFORT and CODEX_EFFORT validate.
-# help.sh: Quick Reference output, --help flag acceptance, live settings override summary, and live PR/repo examples.
-HELP="$HERE/../scripts/help.sh"
-h_out=$(clean_env && cd "$TMP" && bash "$HELP" --help)
-if printf '%s\n' "$h_out" | grep -q -- "Quick Reference" \
-   && printf '%s\n' "$h_out" | grep -q -- "--help" \
-   && printf '%s\n' "$h_out" | grep -q -- "--criteria" \
-   && printf '%s\n' "$h_out" | grep -q -- "--adversarial" \
-   && printf '%s\n' "$h_out" | grep -q -- "all currently at built-in defaults"; then
-  echo "ok    help.sh --help prints Quick Reference and default settings state"
-else
-  echo "FAIL  help.sh --help output: '$h_out'"; fails=$((fails + 1))
-fi
-
-h_ovr=$(clean_env && cd "$TMP" && RUN_MODE=background COPILOT_AUTO_TIER=intelligence bash "$HELP")
-if printf '%s\n' "$h_ovr" | grep -q -- "active overrides: RUN_MODE=background (env), COPILOT_AUTO_TIER=intelligence (env)"; then
-  echo "ok    help.sh surfaces active setting overrides"
-else
-  echo "FAIL  help.sh override summary: '$h_ovr'"; fails=$((fails + 1))
-fi
-
-HPR_BIN="$TMP/hpr-bin"; mkdir -p "$HPR_BIN"
-printf '#!/usr/bin/env bash\nprintf '\''{"number":47,"state":"OPEN"}\\n'\''\n' > "$HPR_BIN/gh"
-chmod +x "$HPR_BIN/gh"
-HPR_REPO="$TMP/hpr-repo"; mkdir -p "$HPR_REPO"
-( clean_env && cd "$HPR_REPO" && git init -q -b feat/tcgcsv && git config commit.gpgsign false && git config user.email t@e.c && git config user.name T && echo x > a && git add a && git commit -q -m init ) || exit 1
-h_pr=$(clean_env && cd "$HPR_REPO" && PATH="$HPR_BIN:$PATH" bash "$HELP")
-if printf '%s\n' "$h_pr" | grep -q -- "open PR #47" \
-   && printf '%s\n' "$h_pr" | grep -q -- "/review-council pr 47 --background"; then
-  echo "ok    help.sh tailors targets and examples to live open PR"
-else
-  echo "FAIL  help.sh live PR detection: '$h_pr'"; fails=$((fails + 1))
-fi
 
 S="$HERE/../scripts/settings.sh"
 setchk() {  # label expect(ok|bad) key value
