@@ -108,15 +108,18 @@ Review priorities are layered, so each project keeps its own
 guardrails without forking the skill:
 
 1. **Built-in defaults** (always loaded) —
-   `rules/default-review-rules.md`. Ships
-   with the skill: Security, Performance, Error handling,
-   Accessibility & platform conventions, Behavioral regressions.
+   [`rules/default-review-rules.md`](rules/default-review-rules.md). Ships
+   with the skill (shared identically with `review-council --criteria`):
+   Security, Performance, Error handling, Accessibility & platform
+   conventions, Behavioral regressions.
 2. **Project override** (optional) —
-   `<your-project>/review-cycle-rules.md` at the target repo's
-   root (resolved via `git rev-parse --show-toplevel` from the
-   worktree being reviewed). Lives in the project being reviewed,
-   not in this skills directory. Frontmatter `mode` controls how
-   it combines with the defaults:
+   `<your-project>/review-rules.md` at the target repo's root
+   (resolved via `git rev-parse --show-toplevel` from the worktree
+   being reviewed; legacy `review-cycle-rules.md` is still recognized
+   if `review-rules.md` is absent). One `review-rules.md` file in
+   your project works for both `/pr-review-cycle` and
+   `/review-council --criteria`. Frontmatter `mode` controls how it
+   combines with the defaults:
    - `mode: append` (default if frontmatter is absent or `mode` is
      unset) — your rules apply **after** the defaults; both sets
      are active.
@@ -127,26 +130,25 @@ The example below is illustrative — substitute your team's real
 priorities (a database team's list looks nothing like a frontend
 team's):
 
-```yaml
+```markdown
 ---
-mode: append    # default; can be omitted
+mode: append    # default (combines with built-in defaults); use `replace` to ignore defaults
 ---
 
-## Pay particular attention to
+## Project-specific rules
 
-# Examples — substitute your team's real review priorities here.
-5. **Multi-tenant isolation** — flag any query touching shared
-   tables without an explicit tenant filter.
-6. **Migration safety** — for changes touching tables >1M rows,
-   require a backfill plan and locking analysis.
+- **Multi-tenant isolation** — flag queries on shared tables without
+  an explicit tenant filter or verified RLS policy.
+- **Migration safety** — flag schema changes on tables >1M rows
+  without a backfill and locking plan.
 ```
 
-Whether to commit `review-cycle-rules.md` is a team decision: commit
-when the rule set reflects shared engineering standards; gitignore
-when it's a personal customization for one reviewer.
+Whether to commit `review-rules.md` is a team decision: commit when
+the rule set reflects shared engineering standards; gitignore when
+it's a personal customization for one reviewer.
 
 A copy-and-edit reference lives at
-[`rules/example-review-cycle-rules.md`](rules/example-review-cycle-rules.md).
+[`rules/example-review-rules.md`](rules/example-review-rules.md).
 
 ## Layout
 
@@ -156,7 +158,7 @@ pr-review-cycle/
 ├── README.md
 ├── rules/
 │   ├── default-review-rules.md
-│   └── example-review-cycle-rules.md
+│   └── example-review-rules.md
 ├── scripts/
 │   └── pr-watch.sh
 └── tests/

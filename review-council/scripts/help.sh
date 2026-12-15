@@ -194,7 +194,7 @@ cat <<EOF
 
 ### Flags & Modifiers *(opt-in per run; combinable in flags or plain language)*
 - \`--adversarial\` — pressure-tests assumptions, races, partial failures, and trust boundaries with concrete break scenarios at higher reasoning effort (\`high\` / \`intelligence\` / \`xhigh\`)
-- \`--criteria [<path>]\` — opt-in review ruleset (merges bundled defaults + trusted base \`review-rules.md\` / \`review-cycle-rules.md\`, or a custom \`<path>\`)
+- \`--criteria [<path>]\` — opt-in review ruleset (merges built-in defaults + project \`review-rules.md\`, or uses a custom \`<path>\`)
 - \`--background\` / \`--wait\` — skip the foreground-vs-background prompt
 - **Filter members:** \`just codex and claude\`
 - **Add focus:** \`focus on <topic>\`

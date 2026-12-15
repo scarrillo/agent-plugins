@@ -149,11 +149,10 @@ Before drafting your summary, read the rules that govern this step:
 
 1. **Bundled defaults** at `<skill-dir>/rules/default-review-rules.md`
    (alongside this SKILL.md). Always read this.
-2. **Project override** (optional) at
-   `<repo-root>/review-cycle-rules.md`. The repo root is
-   `git rev-parse --show-toplevel` from the worktree you confirmed
-   in Preflight. Note this lives in the project being reviewed,
-   not in the agent skills directory.
+2. **Project override** (optional) at `<repo-root>/review-rules.md`
+   (or legacy `review-cycle-rules.md` if absent), where `<repo-root>`
+   is `git rev-parse --show-toplevel` from Preflight (in the reviewed
+   project, not the agent skills directory).
 3. If the override exists, honor its frontmatter `mode` field:
    - `mode: append` (the default if the field is absent or unset) —
      the override's rules apply **after** the defaults; both sets are
@@ -380,7 +379,7 @@ Step 0 already exited because the PR was merged/closed.
 
 `pr-watch.sh start` polls every 120s (default budget `3600`s; pass a
 custom duration in seconds as the fourth positional argument to `start`,
-immediately after `<pr>`, e.g. `... start scarrillo HeartCast 39 1800`),
+immediately after `<pr>`, e.g. `... start acme web-app 39 1800`),
 emits one stdout line only when activity changes, self-deduplicates via
 `/tmp/pr-watch-<owner>-<repo>-<pr>.pid`, and exits cleanly on PR
 merge/close or budget elapse.
