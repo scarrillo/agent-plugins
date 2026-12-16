@@ -767,12 +767,68 @@ else
   echo "FAIL  cancel-after-spawn with capture_stdout: '$c_out'"; fails=$((fails + 1))
 fi
 
+# A CLI that exits cleanly but leaves a helper in its process group: the helper is reaped, not orphaned.
+c_out=$(cd "$CREPO" && "$PY" -B - "$HERE/../scripts" "$TMP/orphan with space" <<'PYORPHAN' 2>&1
+import os, pathlib, sys, time
+sys.path.insert(0, sys.argv[1])
+import review_fanout as rf
+pidfile = pathlib.Path(sys.argv[2] + ".pid")
+rc, _ = rf.ProcessRunner().run(
+    ["bash", "-c", '(trap "" TERM; sleep 30) & echo $! > "$1"; exit 0', "_", str(pidfile)], 10,
+    stdout_path=pathlib.Path(sys.argv[2] + ".out"))
+helper = int(pidfile.read_text())
+time.sleep(0.2)
+try:
+    os.kill(helper, 0)
+    alive = True
+    try:
+        stat_txt = pathlib.Path(f"/proc/{helper}/stat").read_text()
+        if stat_txt.rsplit(")", 1)[1].split()[0] == "Z":
+            alive = False
+    except OSError:
+        pass
+except ProcessLookupError:
+    alive = False
+if alive:
+    os.kill(helper, 9)
+print("rc=%d helper_alive=%s" % (rc, alive))
+PYORPHAN
+)
+if [ "$c_out" = "rc=0 helper_alive=False" ]; then
+  echo "ok    review_fanout.py reaps helpers left in the process group after a clean CLI exit"
+else
+  echo "FAIL  orphaned helper after clean exit: '$c_out'"; fails=$((fails + 1))
+fi
+
+# Unicode prompt reaches argv-prompt members (copilot/agy) even when Python's filesystem encoding is ASCII.
+UBIN="$TMP/ubin"; mkdir -p "$UBIN"
+cat > "$UBIN/copilot" <<'EOF'
+#!/usr/bin/env bash
+while [ $# -gt 0 ]; do [ "$1" = "-p" ] && { printf '%s' "$2" > "$UNICODE_PROMPT_OUT"; break; }; shift; done
+printf '{"type":"assistant.message","data":{"content":"ok","final_answer":true}}\n'
+EOF
+chmod +x "$UBIN/copilot"
+SESS_U="$TMP/sess-unicode"; (umask 077 && mkdir -p "$SESS_U/prompts")
+printf 'MODE=uncommitted\nCODEX_NATIVE=0\n' > "$SESS_U/target.env"
+printf 'em\xe2\x80\x94dash prompt' > "$SESS_U/prompts/copilot.md"
+( clean_env && cd "$CREPO" && PATH="$UBIN:$PATH" LC_ALL=C PYTHONUTF8=0 PYTHONCOERCECLOCALE=0 \
+    UNICODE_PROMPT_OUT="$TMP/unicode-prompt.txt" "$PY" -B "$FANOUT" "$SESS_U" copilot >/dev/null 2>&1 ) || true
+if cmp -s "$SESS_U/prompts/copilot.md" "$TMP/unicode-prompt.txt" \
+   && grep -qF -- $'copilot\tok\t' "$SESS_U/status.md" 2>/dev/null; then
+  echo "ok    review_fanout.py passes a Unicode prompt via argv under LC_ALL=C with UTF-8 coercion disabled"
+else
+  echo "FAIL  unicode argv prompt: status='$(cat "$SESS_U/status.md" 2>/dev/null)' got='$(cat "$TMP/unicode-prompt.txt" 2>/dev/null)'"; fails=$((fails + 1))
+fi
+
 # Security hardening: secret tool-denies (claude Read/Grep, copilot view-read, agy read_file), ephemeral/non-syncing session flags, symlinked session/subpath refusal, non-UTF-8 locale output, and <24KB SKILL.md body.
 if grep -qF -- "--ephemeral" "$SESS_OVR/replies/codex.md" \
    && grep -qF -- "--sync-session=off" "$SESS_OVR/replies/copilot.md" \
    && grep -qF -- "--deny-tool=read(**/.env)" "$SESS_OVR/replies/copilot.md" \
+   && grep -qF -- "--deny-tool=read(.env.*)" "$SESS_OVR/replies/copilot.md" \
    && grep -qF -- "Grep(./.env)" "$SESS_OVR/replies/claude.md" \
-   && grep -qF -- "read_file(.env)" "$SESS_OVR/replies/antigravity.md"; then
+   && grep -qF -- "Read(/**/.env.*)" "$SESS_OVR/replies/claude.md" \
+   && grep -qF -- "read_file(.env)" "$SESS_OVR/replies/antigravity.md" \
+   && grep -qF -- "read_file(**/.envrc)" "$SESS_OVR/replies/antigravity.md"; then
   echo "ok    review_fanout.py passes CLI secret-deny rules (claude Read/Grep, copilot view, agy read_file) and ephemeral flags"
 else
   echo "FAIL  secret read-denies / ephemeral flags missing"; fails=$((fails + 1))
@@ -789,11 +845,15 @@ SESS_SUBSYM="$TMP/sess-subsym"; (umask 077 && mkdir -p "$SESS_SUBSYM")
 printf 'MODE=uncommitted\nCODEX_NATIVE=0\n' > "$SESS_SUBSYM/target.env"
 ln -s "$SESS_OVR/prompts" "$SESS_SUBSYM/prompts"
 ln -s "$SESS_OVR" "$TMP/sym-sess"
-if ( clean_env && cd "$CREPO" && PATH="$BIN:$PATH" "$PY" -B "$FANOUT" "$TMP/sym-sess" codex >/dev/null 2>&1 ) \
-   || ( clean_env && cd "$CREPO" && PATH="$BIN:$PATH" "$PY" -B "$FANOUT" "$SESS_SUBSYM" missingmember >/dev/null 2>&1 ); then
-  echo "FAIL  symlinked session or subpath should be refused"; fails=$((fails + 1))
-else
+# Both cases name `codex`, whose prompt exists, so only the symlink guard can produce the refusal.
+sym_sess_err=$( clean_env && cd "$CREPO" && PATH="$BIN:$PATH" "$PY" -B "$FANOUT" "$TMP/sym-sess" codex 2>&1 >/dev/null; echo "rc=$?" )
+sym_sub_err=$( clean_env && cd "$CREPO" && PATH="$BIN:$PATH" "$PY" -B "$FANOUT" "$SESS_SUBSYM" codex 2>&1 >/dev/null; echo "rc=$?" )
+if printf '%s' "$sym_sess_err" | grep -q "refusing symlinked session path" && printf '%s' "$sym_sess_err" | grep -q "rc=2" \
+   && printf '%s' "$sym_sub_err" | grep -q "refusing symlinked session path" && printf '%s' "$sym_sub_err" | grep -q "rc=2" \
+   && [ ! -e "$SESS_SUBSYM/status.md" ]; then
   echo "ok    review_fanout.py refuses symlinked session and session subpaths before listing"
+else
+  echo "FAIL  symlinked session or subpath should be refused: sess='$sym_sess_err' sub='$sym_sub_err'"; fails=$((fails + 1))
 fi
 
 RC_BODY_BYTES=$(awk 'NR==1 && /^---$/{f=1;next} f && /^---$/{f=0;next} !f' "$HERE/../SKILL.md" | wc -c | tr -d ' ')

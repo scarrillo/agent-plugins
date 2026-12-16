@@ -30,14 +30,12 @@ import settings  # noqa: E402
 USAGE = "usage: review_fanout.py [--adversarial] <session-dir> <member>..."
 SUSPICIOUS_BASE_RE = re.compile(r"[\$`;|&<>()]")
 MEMBER_NAME_RE = re.compile(r"^[a-z0-9_-]+$")
+# Deny beats allow in every member CLI, so there is no template exception:
+# `.env.*` also blocks `.env.example` (and SKILL.md redacts `.env*` diff hunks, so template changes are excluded from review).
 SECRET_FILE_PATTERNS = (
     ".env",
-    ".env.local",
-    ".env.*.local",
-    ".env.development",
-    ".env.production",
-    ".env.staging",
-    ".env.test",
+    ".env.*",
+    ".envrc",
     "*.pem",
     "*.key",
     "*.p12",
@@ -400,7 +398,7 @@ class ProcessRunner:
 
     def run(
         self,
-        cmd: list[str],
+        cmd: list[str | bytes],
         timeout_sec: int,
         stdout_path: Path | None = None,
         stderr_path: Path | None = None,
@@ -498,6 +496,11 @@ class ProcessRunner:
                 if reader_thread.is_alive():
                     self._terminate_pgid(proc, 0.5)
                     reader_thread.join(timeout=1.0)
+
+            if not cancelled and not timed_out and _pgid_alive(proc.pid):
+                # The CLI exited but left helpers in its process group; reap them
+                # so they cannot outlive REVIEW_TIMEOUT or escape cancellation.
+                self._terminate_pgid(proc, 1.0)
 
             out_str = b"".join(captured_chunks).decode("utf-8", errors="replace")
             if cancelled:
@@ -765,7 +768,7 @@ def main(argv: list[str]) -> int:
                 "--add-dir",
                 str(session),
                 "-p",
-                prompt_text,
+                prompt_text.encode("utf-8"),  # bytes: immune to a non-UTF-8 filesystem encoding
             ]
             rc, _ = runner.run(cmd, timeout_sec, stdout_path=lf_json, stderr_path=lf)
 
@@ -846,7 +849,7 @@ def main(argv: list[str]) -> int:
                     agm = ["--model", agy_model, "--effort", agy_eff] if agy_model else []
                     cmd = [
                         "agy",
-                        f"-p={prompt_text}",
+                        b"-p=" + prompt_text.encode("utf-8"),
                         "--mode",
                         "plan",
                         "--output-format",
