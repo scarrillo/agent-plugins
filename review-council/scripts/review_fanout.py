@@ -30,14 +30,12 @@ import settings  # noqa: E402
 USAGE = "usage: review_fanout.py [--adversarial] <session-dir> <member>..."
 SUSPICIOUS_BASE_RE = re.compile(r"[\$`;|&<>()]")
 MEMBER_NAME_RE = re.compile(r"^[a-z0-9_-]+$")
+# Deny beats allow in every member CLI, so there is no template exception:
+# `.env.*` also blocks `.env.example`; reviewers see template changes in the diff hunk.
 SECRET_FILE_PATTERNS = (
     ".env",
-    ".env.local",
-    ".env.*.local",
-    ".env.development",
-    ".env.production",
-    ".env.staging",
-    ".env.test",
+    ".env.*",
+    ".envrc",
     "*.pem",
     "*.key",
     "*.p12",

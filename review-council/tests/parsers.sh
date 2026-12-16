@@ -817,8 +817,11 @@ fi
 if grep -qF -- "--ephemeral" "$SESS_OVR/replies/codex.md" \
    && grep -qF -- "--sync-session=off" "$SESS_OVR/replies/copilot.md" \
    && grep -qF -- "--deny-tool=read(**/.env)" "$SESS_OVR/replies/copilot.md" \
+   && grep -qF -- "--deny-tool=read(.env.*)" "$SESS_OVR/replies/copilot.md" \
    && grep -qF -- "Grep(./.env)" "$SESS_OVR/replies/claude.md" \
-   && grep -qF -- "read_file(.env)" "$SESS_OVR/replies/antigravity.md"; then
+   && grep -qF -- "Read(/**/.env.*)" "$SESS_OVR/replies/claude.md" \
+   && grep -qF -- "read_file(.env)" "$SESS_OVR/replies/antigravity.md" \
+   && grep -qF -- "read_file(**/.envrc)" "$SESS_OVR/replies/antigravity.md"; then
   echo "ok    review_fanout.py passes CLI secret-deny rules (claude Read/Grep, copilot view, agy read_file) and ephemeral flags"
 else
   echo "FAIL  secret read-denies / ephemeral flags missing"; fails=$((fails + 1))
