@@ -838,11 +838,15 @@ SESS_SUBSYM="$TMP/sess-subsym"; (umask 077 && mkdir -p "$SESS_SUBSYM")
 printf 'MODE=uncommitted\nCODEX_NATIVE=0\n' > "$SESS_SUBSYM/target.env"
 ln -s "$SESS_OVR/prompts" "$SESS_SUBSYM/prompts"
 ln -s "$SESS_OVR" "$TMP/sym-sess"
-if ( clean_env && cd "$CREPO" && PATH="$BIN:$PATH" "$PY" -B "$FANOUT" "$TMP/sym-sess" codex >/dev/null 2>&1 ) \
-   || ( clean_env && cd "$CREPO" && PATH="$BIN:$PATH" "$PY" -B "$FANOUT" "$SESS_SUBSYM" missingmember >/dev/null 2>&1 ); then
-  echo "FAIL  symlinked session or subpath should be refused"; fails=$((fails + 1))
-else
+# Both cases name `codex`, whose prompt exists, so only the symlink guard can produce the refusal.
+sym_sess_err=$( clean_env && cd "$CREPO" && PATH="$BIN:$PATH" "$PY" -B "$FANOUT" "$TMP/sym-sess" codex 2>&1 >/dev/null; echo "rc=$?" )
+sym_sub_err=$( clean_env && cd "$CREPO" && PATH="$BIN:$PATH" "$PY" -B "$FANOUT" "$SESS_SUBSYM" codex 2>&1 >/dev/null; echo "rc=$?" )
+if printf '%s' "$sym_sess_err" | grep -q "refusing symlinked session path" && printf '%s' "$sym_sess_err" | grep -q "rc=2" \
+   && printf '%s' "$sym_sub_err" | grep -q "refusing symlinked session path" && printf '%s' "$sym_sub_err" | grep -q "rc=2" \
+   && [ ! -e "$SESS_SUBSYM/status.md" ]; then
   echo "ok    review_fanout.py refuses symlinked session and session subpaths before listing"
+else
+  echo "FAIL  symlinked session or subpath should be refused: sess='$sym_sess_err' sub='$sym_sub_err'"; fails=$((fails + 1))
 fi
 
 RC_BODY_BYTES=$(awk 'NR==1 && /^---$/{f=1;next} f && /^---$/{f=0;next} !f' "$HERE/../SKILL.md" | wc -c | tr -d ' ')
