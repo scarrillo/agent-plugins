@@ -747,6 +747,26 @@ else
   fails=$((fails + 1))
 fi
 
+# Cancellation landing right after spawn on the capture_stdout path (`agy models`) returns 143, not UnboundLocalError.
+c_out=$(cd "$CREPO" && "$PY" -B - "$HERE/../scripts" <<'PYCANCEL' 2>&1
+import subprocess, sys
+sys.path.insert(0, sys.argv[1])
+import review_fanout as rf
+runner = rf.ProcessRunner()
+class PopenThenCancel(subprocess.Popen):
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        runner.cancel_event.set()
+rf.subprocess.Popen = PopenThenCancel
+print(runner.run(["sleep", "5"], 5, capture_stdout=True)[0])
+PYCANCEL
+)
+if [ "$c_out" = "143" ]; then
+  echo "ok    review_fanout.py returns 143 when cancelled right after spawn with capture_stdout"
+else
+  echo "FAIL  cancel-after-spawn with capture_stdout: '$c_out'"; fails=$((fails + 1))
+fi
+
 # Security hardening: secret tool-denies (claude Read/Grep, copilot view-read, agy read_file), ephemeral/non-syncing session flags, symlinked session/subpath refusal, non-UTF-8 locale output, and <24KB SKILL.md body.
 if grep -qF -- "--ephemeral" "$SESS_OVR/replies/codex.md" \
    && grep -qF -- "--sync-session=off" "$SESS_OVR/replies/copilot.md" \
