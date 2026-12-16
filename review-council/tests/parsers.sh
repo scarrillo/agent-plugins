@@ -768,18 +768,25 @@ else
 fi
 
 # A CLI that exits cleanly but leaves a helper in its process group: the helper is reaped, not orphaned.
-c_out=$(cd "$CREPO" && "$PY" -B - "$HERE/../scripts" "$TMP/orphan" <<'PYORPHAN' 2>&1
+c_out=$(cd "$CREPO" && "$PY" -B - "$HERE/../scripts" "$TMP/orphan with space" <<'PYORPHAN' 2>&1
 import os, pathlib, sys, time
 sys.path.insert(0, sys.argv[1])
 import review_fanout as rf
 pidfile = pathlib.Path(sys.argv[2] + ".pid")
 rc, _ = rf.ProcessRunner().run(
-    ["bash", "-c", "(trap '' TERM; sleep 30) & echo $! > %s; exit 0" % pidfile], 10,
+    ["bash", "-c", '(trap "" TERM; sleep 30) & echo $! > "$1"; exit 0', "_", str(pidfile)], 10,
     stdout_path=pathlib.Path(sys.argv[2] + ".out"))
 helper = int(pidfile.read_text())
 time.sleep(0.2)
 try:
-    os.kill(helper, 0); alive = True
+    os.kill(helper, 0)
+    alive = True
+    try:
+        stat_txt = pathlib.Path(f"/proc/{helper}/stat").read_text()
+        if stat_txt.rsplit(")", 1)[1].split()[0] == "Z":
+            alive = False
+    except OSError:
+        pass
 except ProcessLookupError:
     alive = False
 if alive:
