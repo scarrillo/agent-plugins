@@ -17,7 +17,11 @@ clean_env() {
     MEMBERS RUN_MODE REVIEW_TIMEOUT \
     CLAUDE_MODEL CLAUDE_EFFORT CODEX_MODEL CODEX_EFFORT \
     COPILOT_MODEL COPILOT_AUTO_TIER COPILOT_EFFORT \
-    AGY_MODEL AGY_MODEL_ORDER AGY_EFFORT
+    AGY_MODEL AGY_MODEL_ORDER AGY_EFFORT \
+    COUNCIL_MEMBERS COUNCIL_RUN_MODE COUNCIL_REVIEW_TIMEOUT \
+    COUNCIL_CLAUDE_MODEL COUNCIL_CLAUDE_EFFORT COUNCIL_CODEX_MODEL COUNCIL_CODEX_EFFORT \
+    COUNCIL_COPILOT_MODEL COUNCIL_COPILOT_AUTO_TIER COUNCIL_COPILOT_EFFORT \
+    COUNCIL_AGY_MODEL COUNCIL_AGY_MODEL_ORDER COUNCIL_AGY_EFFORT
   export REVIEW_COUNCIL_HOME_FILE="$TMP/empty.env"
 }
 
@@ -51,9 +55,9 @@ check_fanout_fixture() {  # label member fixture expected-status expected-model-
   printf 'MODE=uncommitted\nCODEX_NATIVE=0\n' > "$sess/target.env"
   printf 'PROMPT' > "$sess/prompts/$m.md"
   ( clean_env && cd "$TMP" && PATH="$FXBIN:$PATH" \
-      AGY_MODEL=gemini-4-carbon AGY_EFFORT=high \
+      COUNCIL_AGY_MODEL=gemini-4-carbon COUNCIL_AGY_EFFORT=high \
       CLAUDE_FIXTURE="$fix_path" COPILOT_FIXTURE="$fix_path" AGY_FIXTURE="$fix_path" \
-      REVIEW_TIMEOUT=30 "$PY" -B "$FANOUT" "$sess" "$m" >/dev/null 2>&1 )
+      COUNCIL_REVIEW_TIMEOUT=30 "$PY" -B "$FANOUT" "$sess" "$m" >/dev/null 2>&1 )
   local line st mod rep
   line=$(grep "^$m	" "$sess/status.md" 2>/dev/null || true)
   st=$(printf '%s' "$line" | cut -f2)
@@ -89,8 +93,8 @@ pick() {  # label expected-family-or-empty effort order_csv
   printf 'PROMPT' > "$sess/prompts/antigravity.md"
   ( clean_env && cd "$TMP" && PATH="$FXBIN:$PATH" \
       AGY_MODELS_FIXTURE="$FIX/agy-models.txt" AGY_FIXTURE="$FIX/agy-ok.json" \
-      AGY_MODEL=auto AGY_EFFORT="$eff" AGY_MODEL_ORDER="$order" \
-      REVIEW_TIMEOUT=30 "$PY" -B "$FANOUT" "$sess" antigravity >/dev/null 2>&1 )
+      COUNCIL_AGY_MODEL=auto COUNCIL_AGY_EFFORT="$eff" COUNCIL_AGY_MODEL_ORDER="$order" \
+      COUNCIL_REVIEW_TIMEOUT=30 "$PY" -B "$FANOUT" "$sess" antigravity >/dev/null 2>&1 )
   st=$(cut -f2 "$sess/status.md" 2>/dev/null || true)
   mod=$(cut -f4 "$sess/status.md" 2>/dev/null || true)
   if [ -n "$want" ]; then
@@ -100,7 +104,7 @@ pick() {  # label expected-family-or-empty effort order_csv
       echo "FAIL  $label: st='$st' mod='$mod' want '$want/$eff'"; fails=$((fails + 1))
     fi
   else
-    if printf '%s' "$st" | grep -qF -- "no AGY_MODEL_ORDER model available" && [ "$mod" = "not launched" ]; then
+    if printf '%s' "$st" | grep -qF -- "no COUNCIL_AGY_MODEL_ORDER model available" && [ "$mod" = "not launched" ]; then
       echo "ok    $label"
     else
       echo "FAIL  $label: st='$st' mod='$mod' expected not launched"; fails=$((fails + 1))
@@ -120,9 +124,9 @@ SESS_DENY="$TMP/sess-deny"; (umask 077 && mkdir -p "$SESS_DENY/prompts")
 printf 'MODE=uncommitted\nCODEX_NATIVE=0\n' > "$SESS_DENY/target.env"
 printf 'PROMPT' > "$SESS_DENY/prompts/antigravity.md"
 ( clean_env && cd "$TMP" && HOME="$FAKE_HOME" PATH="$FXBIN:$PATH" \
-    AGY_MODEL=gemini-4-carbon AGY_EFFORT=high AGY_FIXTURE="$TMP/agy-denied.json" \
+    COUNCIL_AGY_MODEL=gemini-4-carbon COUNCIL_AGY_EFFORT=high AGY_FIXTURE="$TMP/agy-denied.json" \
     AGY_SEEN_SETTINGS="$TMP/seen-agy-settings.json" \
-    REVIEW_TIMEOUT=30 "$PY" -B "$FANOUT" "$SESS_DENY" antigravity >/dev/null 2>&1 )
+    COUNCIL_REVIEW_TIMEOUT=30 "$PY" -B "$FANOUT" "$SESS_DENY" antigravity >/dev/null 2>&1 )
 if grep -qF -- 'custom_rule(*)' "$TMP/seen-agy-settings.json" 2>/dev/null \
    && grep -qF -- 'command(*)' "$TMP/seen-agy-settings.json" 2>/dev/null \
    && grep -qF -- '; denied:command(ls)' "$SESS_DENY/status.md" 2>/dev/null; then
@@ -153,25 +157,37 @@ setchk() {  # label expect(ok|bad) key value
   if ( clean_env && cd "$TMP" && export "$key=$val" && "$PY" -B "$S" get "$key" 2>/dev/null | grep -qxF -- "$val" ); then r=ok; else r=bad; fi
   if [ "$r" = "$want" ]; then echo "ok    $label"; else echo "FAIL  $label: got $r"; fails=$((fails + 1)); fi
 }
-setchk "order accepts families"       ok  AGY_MODEL_ORDER "gemini-4-neon, gemini-3.8-flash"
-setchk "order rejects effort suffix"  bad AGY_MODEL_ORDER "gemini-4-neon-high, gemini-3.8-flash"
-setchk "claude effort accepts max"    ok  CLAUDE_EFFORT   "max"
-setchk "codex effort accepts xhigh"   ok  CODEX_EFFORT    "xhigh"
-setchk "codex effort rejects max"     bad CODEX_EFFORT    "max"
+setchk "order accepts families"       ok  COUNCIL_AGY_MODEL_ORDER "gemini-4-neon, gemini-3.8-flash"
+setchk "order rejects effort suffix"  bad COUNCIL_AGY_MODEL_ORDER "gemini-4-neon-high, gemini-3.8-flash"
+setchk "claude effort accepts max"    ok  COUNCIL_CLAUDE_EFFORT   "max"
+setchk "codex effort accepts xhigh"   ok  COUNCIL_CODEX_EFFORT    "xhigh"
+setchk "codex effort rejects max"     bad COUNCIL_CODEX_EFFORT    "max"
 
-# settings.sh source: distinguishes default, home, repo, and env layers.
+# settings.py source: distinguishes default, home, repo, and COUNCIL_* env layers (including legacy keys in .env files).
 SREPO="$TMP/srepo"; mkdir -p "$SREPO/.council"
 ( clean_env && cd "$SREPO" && git init -q ) || exit 1
 printf 'COPILOT_AUTO_TIER=intelligence\n' > "$TMP/home.env"
-printf 'COPILOT_AUTO_TIER=balance\n' > "$SREPO/.council/review-council.env"
-src_def=$( clean_env && cd "$TMP" && "$PY" -B "$S" source COPILOT_AUTO_TIER )
-src_home=$( clean_env && cd "$TMP" && REVIEW_COUNCIL_HOME_FILE="$TMP/home.env" "$PY" -B "$S" source COPILOT_AUTO_TIER )
+printf 'COUNCIL_COPILOT_AUTO_TIER=balance\n' > "$SREPO/.council/review-council.env"
+src_def=$( clean_env && cd "$TMP" && "$PY" -B "$S" source COUNCIL_COPILOT_AUTO_TIER )
+src_home=$( clean_env && cd "$TMP" && REVIEW_COUNCIL_HOME_FILE="$TMP/home.env" "$PY" -B "$S" source COUNCIL_COPILOT_AUTO_TIER )
 src_repo=$( clean_env && cd "$SREPO" && REVIEW_COUNCIL_HOME_FILE="$TMP/home.env" "$PY" -B "$S" source COPILOT_AUTO_TIER )
-src_env=$( clean_env && cd "$SREPO" && REVIEW_COUNCIL_HOME_FILE="$TMP/home.env" COPILOT_AUTO_TIER=intelligence "$PY" -B "$S" source COPILOT_AUTO_TIER )
+src_env=$( clean_env && cd "$SREPO" && REVIEW_COUNCIL_HOME_FILE="$TMP/home.env" COUNCIL_COPILOT_AUTO_TIER=intelligence "$PY" -B "$S" source COUNCIL_COPILOT_AUTO_TIER )
 if [ "$src_def" = default ] && [ "$src_home" = home ] && [ "$src_repo" = repo ] && [ "$src_env" = env ]; then
-  echo "ok    settings.sh source tracks default, home, repo, and env"
+  echo "ok    settings.py source tracks default, home (legacy key), repo, and COUNCIL_* env"
 else
-  echo "FAIL  settings.sh source: def='$src_def' home='$src_home' repo='$src_repo' env='$src_env'"; fails=$((fails + 1))
+  echo "FAIL  settings.py source: def='$src_def' home='$src_home' repo='$src_repo' env='$src_env'"; fails=$((fails + 1))
+fi
+
+# Issue #19 regression: ambient unprefixed CLAUDE_EFFORT / COPILOT_AUTO_TIER / COPILOT_MODEL from host CLIs
+# never register as env overrides and never shadow persisted .env settings.
+printf 'CLAUDE_EFFORT=low\n' > "$TMP/i19-home.env"
+i19_def_src=$( clean_env && cd "$TMP" && CLAUDE_EFFORT=medium COPILOT_AUTO_TIER=intelligence "$PY" -B "$S" source COUNCIL_CLAUDE_EFFORT )
+i19_home_val=$( clean_env && cd "$TMP" && REVIEW_COUNCIL_HOME_FILE="$TMP/i19-home.env" CLAUDE_EFFORT=medium "$PY" -B "$S" get COUNCIL_CLAUDE_EFFORT )
+i19_home_src=$( clean_env && cd "$TMP" && REVIEW_COUNCIL_HOME_FILE="$TMP/i19-home.env" CLAUDE_EFFORT=medium "$PY" -B "$S" source CLAUDE_EFFORT )
+if [ "$i19_def_src" = "default" ] && [ "$i19_home_val" = "low" ] && [ "$i19_home_src" = "home" ]; then
+  echo "ok    settings.py ignores ambient unprefixed CLAUDE_EFFORT and COPILOT_AUTO_TIER in os.environ"
+else
+  echo "FAIL  issue #19 env isolation: def_src='$i19_def_src' home_val='$i19_home_val' home_src='$i19_home_src'"; fails=$((fails + 1))
 fi
 
 # Shared rules sync: keep default-review-rules.md and example-review-rules.md identical across skills.
@@ -455,7 +471,7 @@ fanout_codex() {  # label focus-content criteria-content extra-flag expected-sub
   [ -n "$crit" ] && printf '%s\n' "$crit" > "$sess/criteria.md"
   local fargs=()
   [ -n "$flag" ] && fargs=("$flag")
-  ( clean_env && cd "$CREPO" && PATH="$BIN:$PATH" REVIEW_TIMEOUT=60 \
+  ( clean_env && cd "$CREPO" && PATH="$BIN:$PATH" COUNCIL_REVIEW_TIMEOUT=60 \
       "$PY" -B "$FANOUT" ${fargs[@]+"${fargs[@]}"} "$sess" codex >/dev/null 2>&1 )
   got=$(cat "$sess/replies/codex.md" 2>/dev/null)
   log=$(cat "$sess/logs/codex.log" 2>/dev/null)
@@ -474,17 +490,17 @@ fanout_codex "codex packet when focus.md set" "check race safety" "" "" "stdin=F
 fanout_codex "codex packet when criteria.md set" "" "check regressions" "" "stdin=FOCUS_MARKER" "criteria.md is non-empty"
 fanout_codex "codex adversarial escalates effort" "" "" "--adversarial" 'model_reasoning_effort="high"' "ADVERSARIAL=1"
 
-# Verify empty env override CODEX_MODEL="" clears a persisted home-file CODEX_MODEL, and native codex forwards CODEX_EFFORT.
+# Verify empty env override COUNCIL_CODEX_MODEL="" clears a persisted home-file legacy CODEX_MODEL, and native codex forwards COUNCIL_CODEX_EFFORT.
 printf 'CODEX_MODEL=persisted-codex\n' > "$TMP/codex-home.env"
 SESS_NAT="$TMP/sess-nat"
 (umask 077 && mkdir -p "$SESS_NAT/prompts")
 printf 'MODE=uncommitted\nCODEX_NATIVE=1\n' > "$SESS_NAT/target.env"
 printf 'PROMPT' > "$SESS_NAT/prompts/codex.md"
-( clean_env && cd "$CREPO" && REVIEW_COUNCIL_HOME_FILE="$TMP/codex-home.env" CODEX_MODEL="" CODEX_EFFORT=medium \
-    PATH="$BIN:$PATH" REVIEW_TIMEOUT=60 "$PY" -B "$FANOUT" "$SESS_NAT" codex >/dev/null 2>&1 )
+( clean_env && cd "$CREPO" && REVIEW_COUNCIL_HOME_FILE="$TMP/codex-home.env" COUNCIL_CODEX_MODEL="" COUNCIL_CODEX_EFFORT=medium \
+    PATH="$BIN:$PATH" COUNCIL_REVIEW_TIMEOUT=60 "$PY" -B "$FANOUT" "$SESS_NAT" codex >/dev/null 2>&1 )
 if ! grep -qF -- "persisted-codex" "$SESS_NAT/replies/codex.md" \
    && grep -qF -- 'model_reasoning_effort="medium"' "$SESS_NAT/replies/codex.md"; then
-  echo "ok    codex native honors empty CODEX_MODEL=\"\" override and forwards CODEX_EFFORT"
+  echo "ok    codex native honors empty COUNCIL_CODEX_MODEL=\"\" override and forwards COUNCIL_CODEX_EFFORT"
 else
   echo "FAIL  codex native empty override / effort: $(cat "$SESS_NAT/replies/codex.md" 2>/dev/null)"; fails=$((fails + 1))
 fi
@@ -494,7 +510,7 @@ SESS_PBACK="$TMP/sess-pback"
 (umask 077 && mkdir -p "$SESS_PBACK/prompts")
 printf 'MODE=uncommitted\nCODEX_NATIVE=1\n' > "$SESS_PBACK/target.env"
 printf 'Header\n\n## Adversarial review mode\n\nBreak it.\n' > "$SESS_PBACK/prompts/codex.md"
-( clean_env && cd "$CREPO" && PATH="$BIN:$PATH" REVIEW_TIMEOUT=60 \
+( clean_env && cd "$CREPO" && PATH="$BIN:$PATH" COUNCIL_REVIEW_TIMEOUT=60 \
     "$PY" -B "$FANOUT" "$SESS_PBACK" codex >/dev/null 2>&1 )
 if grep -qF -- "PATH=packet" "$SESS_PBACK/replies/codex.md" \
    && grep -qF -- "prompts/codex.md has adversarial section" "$SESS_PBACK/logs/codex.log"; then
@@ -508,7 +524,7 @@ SESS_AMB="$TMP/sess-amb"
 (umask 077 && mkdir -p "$SESS_AMB/prompts")
 printf 'MODE=uncommitted\nCODEX_NATIVE=1\n' > "$SESS_AMB/target.env"
 for m in codex claude; do printf 'PROMPT' > "$SESS_AMB/prompts/$m.md"; done
-( clean_env && cd "$CREPO" && export ADVERSARIAL=true && PATH="$BIN:$PATH" REVIEW_TIMEOUT=60 \
+( clean_env && cd "$CREPO" && export ADVERSARIAL=true && PATH="$BIN:$PATH" COUNCIL_REVIEW_TIMEOUT=60 \
     "$PY" -B "$FANOUT" "$SESS_AMB" codex claude >/dev/null 2>&1 )
 if grep -qF -- "PATH=native review --uncommitted" "$SESS_AMB/replies/codex.md" \
    && ! grep -qF -- "--effort high" "$SESS_AMB/replies/claude.md"; then
@@ -518,22 +534,23 @@ else
 fi
 
 # Verify --adversarial escalation across claude, copilot (default router vs pinned model), and antigravity (xhigh vs fallback).
-# Also export invalid COPILOT_AUTO_TIER and AGY_EFFORT values to ensure invalid env vars do not poison setting_source.
+# Also export invalid COUNCIL_COPILOT_AUTO_TIER/COUNCIL_AGY_EFFORT values AND valid host-CLI CLAUDE_EFFORT=medium / COPILOT_AUTO_TIER=balance
+# to prove neither invalid COUNCIL_* vars nor Claude Code's exported CLAUDE_EFFORT block adversarial escalation!
 SESS_ADV="$TMP/sess-adv"
 (umask 077 && mkdir -p "$SESS_ADV/prompts")
 printf 'MODE=uncommitted\nCODEX_NATIVE=0\nADVERSARIAL=1\n' > "$SESS_ADV/target.env"
 for m in claude copilot antigravity; do printf 'PROMPT' > "$SESS_ADV/prompts/$m.md"; done
-( clean_env && cd "$CREPO" && export COPILOT_AUTO_TIER=efficiency AGY_EFFORT=ultra && \
-  AGY_STUB_XHIGH=1 PATH="$BIN:$PATH" REVIEW_TIMEOUT=60 \
+( clean_env && cd "$CREPO" && export CLAUDE_EFFORT=medium COPILOT_AUTO_TIER=balance COUNCIL_COPILOT_AUTO_TIER=efficiency COUNCIL_AGY_EFFORT=ultra && \
+  AGY_STUB_XHIGH=1 PATH="$BIN:$PATH" COUNCIL_REVIEW_TIMEOUT=60 \
   "$PY" -B "$FANOUT" "$SESS_ADV" claude copilot antigravity >/dev/null 2>&1 )
 
 if grep -qF -- "--effort high" "$SESS_ADV/replies/claude.md"; then
-  echo "ok    claude adversarial adds --effort high"
+  echo "ok    claude adversarial adds --effort high even when host exports CLAUDE_EFFORT=medium"
 else
   echo "FAIL  claude adversarial: $(cat "$SESS_ADV/replies/claude.md")"; fails=$((fails + 1))
 fi
 if grep -qF -- "--auto-tier intelligence" "$SESS_ADV/replies/copilot.md"; then
-  echo "ok    copilot adversarial escalates default Fusion tier (even with invalid exported env)"
+  echo "ok    copilot adversarial escalates default Fusion tier (even with ambient COPILOT_AUTO_TIER and invalid COUNCIL_* env)"
 else
   echo "FAIL  copilot adversarial: $(cat "$SESS_ADV/replies/copilot.md")"; fails=$((fails + 1))
 fi
@@ -544,14 +561,14 @@ else
   echo "FAIL  antigravity adversarial xhigh: reply='$(cat "$SESS_ADV/replies/antigravity.md")' status='$(cat "$SESS_ADV/status.md")'"; fails=$((fails + 1))
 fi
 
-# Verify pinned COPILOT_MODEL escalates --reasoning-effort high under --adversarial,
-# and explicit AGY_EFFORT=high suppresses xhigh escalation even when Neon xhigh is available.
+# Verify pinned COUNCIL_COPILOT_MODEL escalates --reasoning-effort high under --adversarial,
+# and explicit COUNCIL_AGY_EFFORT=high suppresses xhigh escalation even when Neon xhigh is available.
 SESS_PIN="$TMP/sess-pin"
 (umask 077 && mkdir -p "$SESS_PIN/prompts")
 printf 'MODE=uncommitted\nCODEX_NATIVE=0\n' > "$SESS_PIN/target.env"
 for m in copilot antigravity; do printf 'PROMPT' > "$SESS_PIN/prompts/$m.md"; done
-( clean_env && cd "$CREPO" && COPILOT_MODEL=gpt-5.6-sol AGY_EFFORT=high AGY_STUB_XHIGH=1 \
-  PATH="$BIN:$PATH" REVIEW_TIMEOUT=60 \
+( clean_env && cd "$CREPO" && COUNCIL_COPILOT_MODEL=gpt-5.6-sol COUNCIL_AGY_EFFORT=high AGY_STUB_XHIGH=1 \
+  PATH="$BIN:$PATH" COUNCIL_REVIEW_TIMEOUT=60 \
   "$PY" -B "$FANOUT" --adversarial "$SESS_PIN" copilot antigravity >/dev/null 2>&1 )
 if grep -qF -- "--model gpt-5.6-sol --reasoning-effort high" "$SESS_PIN/replies/copilot.md"; then
   echo "ok    copilot adversarial escalates pinned model --reasoning-effort to high"
@@ -559,58 +576,65 @@ else
   echo "FAIL  copilot pinned adversarial: $(cat "$SESS_PIN/replies/copilot.md" 2>/dev/null)"; fails=$((fails + 1))
 fi
 if grep -qF -- "--model gemini-4-neon --effort high" "$SESS_PIN/replies/antigravity.md"; then
-  echo "ok    antigravity adversarial respects explicit AGY_EFFORT=high pin"
+  echo "ok    antigravity adversarial respects explicit COUNCIL_AGY_EFFORT=high pin"
 else
-  echo "FAIL  antigravity explicit AGY_EFFORT=high: $(cat "$SESS_PIN/replies/antigravity.md" 2>/dev/null)"; fails=$((fails + 1))
+  echo "FAIL  antigravity explicit COUNCIL_AGY_EFFORT=high: $(cat "$SESS_PIN/replies/antigravity.md" 2>/dev/null)"; fails=$((fails + 1))
 fi
 
-# Verify explicit user overrides (CLAUDE_EFFORT=max, CODEX_EFFORT=xhigh, COPILOT_AUTO_TIER=balance)
-# are preserved under --adversarial, and agy preserves AGY_MODEL_ORDER family choice when that family lacks xhigh.
+# Verify explicit user overrides (COUNCIL_CLAUDE_EFFORT=max, COUNCIL_CODEX_EFFORT=xhigh, COUNCIL_COPILOT_AUTO_TIER=balance)
+# are preserved under --adversarial, and agy preserves COUNCIL_AGY_MODEL_ORDER family choice when that family lacks xhigh.
 SESS_OVR="$TMP/sess-ovr"
 (umask 077 && mkdir -p "$SESS_OVR/prompts")
 printf 'MODE=uncommitted\nCODEX_NATIVE=0\n' > "$SESS_OVR/target.env"
 for m in codex claude copilot antigravity; do printf 'PROMPT' > "$SESS_OVR/prompts/$m.md"; done
 ( clean_env && cd "$CREPO" && \
-  AGY_STUB_XHIGH=1 AGY_MODEL_ORDER="gemini-4-carbon, gemini-4-neon" \
-  CLAUDE_EFFORT=max CODEX_EFFORT=xhigh COPILOT_AUTO_TIER=balance \
-  PATH="$BIN:$PATH" REVIEW_TIMEOUT=60 \
+  AGY_STUB_XHIGH=1 COUNCIL_AGY_MODEL_ORDER="gemini-4-carbon, gemini-4-neon" \
+  COUNCIL_CLAUDE_EFFORT=max COUNCIL_CODEX_EFFORT=xhigh COUNCIL_COPILOT_AUTO_TIER=balance \
+  PATH="$BIN:$PATH" COUNCIL_REVIEW_TIMEOUT=60 \
   "$PY" -B "$FANOUT" --adversarial "$SESS_OVR" codex claude copilot antigravity >/dev/null 2>&1 )
 
 if grep -qF -- 'model_reasoning_effort="xhigh"' "$SESS_OVR/replies/codex.md"; then
-  echo "ok    codex adversarial preserves explicit CODEX_EFFORT=xhigh"
+  echo "ok    codex adversarial preserves explicit COUNCIL_CODEX_EFFORT=xhigh"
 else
   echo "FAIL  codex explicit effort: $(cat "$SESS_OVR/replies/codex.md")"; fails=$((fails + 1))
 fi
 if grep -qF -- "--effort max" "$SESS_OVR/replies/claude.md"; then
-  echo "ok    claude adversarial preserves explicit CLAUDE_EFFORT=max"
+  echo "ok    claude adversarial preserves explicit COUNCIL_CLAUDE_EFFORT=max"
 else
   echo "FAIL  claude explicit effort: $(cat "$SESS_OVR/replies/claude.md")"; fails=$((fails + 1))
 fi
 if grep -qF -- "--auto-tier balance" "$SESS_OVR/replies/copilot.md"; then
-  echo "ok    copilot adversarial respects explicit COPILOT_AUTO_TIER=balance"
+  echo "ok    copilot adversarial respects explicit COUNCIL_COPILOT_AUTO_TIER=balance"
 else
   echo "FAIL  copilot explicit override: $(cat "$SESS_OVR/replies/copilot.md")"; fails=$((fails + 1))
 fi
 if grep -qF -- "--model gemini-4-carbon --effort high" "$SESS_OVR/replies/antigravity.md"; then
-  echo "ok    antigravity adversarial preserves AGY_MODEL_ORDER family when only later family has xhigh"
+  echo "ok    antigravity adversarial preserves COUNCIL_AGY_MODEL_ORDER family when only later family has xhigh"
 else
-  echo "FAIL  antigravity AGY_MODEL_ORDER preservation: $(cat "$SESS_OVR/replies/antigravity.md")"; fails=$((fails + 1))
+  echo "FAIL  antigravity COUNCIL_AGY_MODEL_ORDER preservation: $(cat "$SESS_OVR/replies/antigravity.md")"; fails=$((fails + 1))
 fi
 
-# Critical lifecycle checks: settings set/unset/show, duplicate preflight, timeout, and moving working tree.
+# Critical lifecycle checks: settings set/unset/show (including legacy key migration), duplicate preflight, timeout, and moving working tree.
 SET_FILE="$TMP/rw-home.env"
-printf '# keep comment\nRUN_MODE=wait\n' > "$SET_FILE"
+printf '# keep comment\nRUN_MODE=wait\nCLAUDE_EFFORT=low\n' > "$SET_FILE"
 ( clean_env && cd "$TMP" && REVIEW_COUNCIL_HOME_FILE="$SET_FILE" "$PY" -B "$S" set REVIEW_TIMEOUT 450 >/dev/null )
-set_val=$(clean_env && cd "$TMP" && REVIEW_COUNCIL_HOME_FILE="$SET_FILE" "$PY" -B "$S" get REVIEW_TIMEOUT)
+( clean_env && cd "$TMP" && REVIEW_COUNCIL_HOME_FILE="$SET_FILE" "$PY" -B "$S" set CLAUDE_EFFORT high >/dev/null )
+set_val=$(clean_env && cd "$TMP" && REVIEW_COUNCIL_HOME_FILE="$SET_FILE" "$PY" -B "$S" get COUNCIL_REVIEW_TIMEOUT)
+eff_val=$(clean_env && cd "$TMP" && REVIEW_COUNCIL_HOME_FILE="$SET_FILE" "$PY" -B "$S" get COUNCIL_CLAUDE_EFFORT)
 show_out=$(clean_env && cd "$TMP" && REVIEW_COUNCIL_HOME_FILE="$SET_FILE" "$PY" -B "$S" show)
 ( clean_env && cd "$TMP" && REVIEW_COUNCIL_HOME_FILE="$SET_FILE" "$PY" -B "$S" unset REVIEW_TIMEOUT >/dev/null )
-unset_val=$(clean_env && cd "$TMP" && REVIEW_COUNCIL_HOME_FILE="$SET_FILE" "$PY" -B "$S" get REVIEW_TIMEOUT)
-if [ "$set_val" = "450" ] && [ "$unset_val" = "900" ] \
-   && grep -qF "# keep comment" "$SET_FILE" && grep -qF "RUN_MODE=wait" "$SET_FILE" \
-   && printf '%s\n' "$show_out" | grep -qE '^REVIEW_TIMEOUT[[:space:]]+450[[:space:]]+home'; then
-  echo "ok    settings.sh set/unset/show preserves comments and updates keys atomically"
+( clean_env && cd "$TMP" && REVIEW_COUNCIL_HOME_FILE="$SET_FILE" "$PY" -B "$S" unset RUN_MODE >/dev/null )
+unset_val=$(clean_env && cd "$TMP" && REVIEW_COUNCIL_HOME_FILE="$SET_FILE" "$PY" -B "$S" get COUNCIL_REVIEW_TIMEOUT)
+run_unset=$(clean_env && cd "$TMP" && REVIEW_COUNCIL_HOME_FILE="$SET_FILE" "$PY" -B "$S" get COUNCIL_RUN_MODE)
+if [ "$set_val" = "450" ] && [ "$eff_val" = "high" ] && [ "$unset_val" = "900" ] && [ "$run_unset" = "ask" ] \
+   && grep -qF "# keep comment" "$SET_FILE" \
+   && grep -qxF "COUNCIL_CLAUDE_EFFORT=high" "$SET_FILE" \
+   && ! grep -qE '^(CLAUDE_EFFORT|RUN_MODE)=' "$SET_FILE" \
+   && printf '%s\n' "$show_out" | grep -qE '^COUNCIL_REVIEW_TIMEOUT[[:space:]]+450[[:space:]]+home' \
+   && printf '%s\n' "$show_out" | grep -qE '^COUNCIL_RUN_MODE[[:space:]]+wait[[:space:]]+home'; then
+  echo "ok    settings.py set/unset/show preserves comments, reads legacy file keys, and upgrades keys to COUNCIL_*"
 else
-  echo "FAIL  settings.sh set/unset/show: set='$set_val' unset='$unset_val' file='$(cat "$SET_FILE")'"; fails=$((fails + 1))
+  echo "FAIL  settings.py set/unset/show: set='$set_val' eff='$eff_val' unset='$unset_val' run='$run_unset' file='$(cat "$SET_FILE")'"; fails=$((fails + 1))
 fi
 
 if ( clean_env && cd "$CREPO" && PATH="$BIN:$PATH" "$PY" -B "$FANOUT" "$SESS_OVR" codex codex >/dev/null 2>&1 ); then
@@ -627,13 +651,13 @@ chmod +x "$TBIN/claude" "$TBIN/codex"
 SESS_TO="$TMP/sess-to"; (umask 077 && mkdir -p "$SESS_TO/prompts")
 printf 'MODE=uncommitted\nCODEX_NATIVE=0\n' > "$SESS_TO/target.env"
 printf 'PROMPT' > "$SESS_TO/prompts/claude.md"
-if ( clean_env && cd "$CREPO" && PATH="$TBIN:$PATH" REVIEW_TIMEOUT=1 "$PY" -B "$FANOUT" "$SESS_TO" claude >/dev/null 2>&1 ); then
+if ( clean_env && cd "$CREPO" && PATH="$TBIN:$PATH" COUNCIL_REVIEW_TIMEOUT=1 "$PY" -B "$FANOUT" "$SESS_TO" claude >/dev/null 2>&1 ); then
   to_rc=0
 else
   to_rc=$?
 fi
 if [ "$to_rc" -ne 0 ] && grep -qF -- "timeout after 1s" "$SESS_TO/status.md" 2>/dev/null; then
-  echo "ok    review-fanout.sh enforces REVIEW_TIMEOUT and exits non-zero when all members fail"
+  echo "ok    review-fanout.sh enforces COUNCIL_REVIEW_TIMEOUT and exits non-zero when all members fail"
 else
   echo "FAIL  review-fanout.sh timeout: rc=$to_rc status='$(cat "$SESS_TO/status.md" 2>/dev/null)'"; fails=$((fails + 1))
 fi
@@ -641,7 +665,7 @@ fi
 SESS_MOV="$TMP/sess-mov"; (umask 077 && mkdir -p "$SESS_MOV/prompts")
 printf 'MODE=uncommitted\nCODEX_NATIVE=1\n' > "$SESS_MOV/target.env"
 printf 'PROMPT' > "$SESS_MOV/prompts/codex.md"
-( clean_env && cd "$CREPO" && PATH="$TBIN:$PATH" REVIEW_TIMEOUT=30 "$PY" -B "$FANOUT" "$SESS_MOV" codex >/dev/null 2>&1 )
+( clean_env && cd "$CREPO" && PATH="$TBIN:$PATH" COUNCIL_REVIEW_TIMEOUT=30 "$PY" -B "$FANOUT" "$SESS_MOV" codex >/dev/null 2>&1 )
 rm -f "$CREPO/moved-during-review.txt"
 if grep -qF -- "ok (working tree changed during review)" "$SESS_MOV/status.md" 2>/dev/null; then
   echo "ok    review-fanout.sh flags native codex working-tree mutation during review"
@@ -686,7 +710,7 @@ SESS_CAN="$TMP/sess-cancel"; (umask 077 && mkdir -p "$SESS_CAN/prompts")
 printf 'MODE=uncommitted\nCODEX_NATIVE=0\n' > "$SESS_CAN/target.env"
 printf 'PROMPT' > "$SESS_CAN/prompts/claude.md"
 rm -f "$TMP/grandchild.pid"
-( clean_env && cd "$CREPO" && PATH="$CBIN:$PATH" REVIEW_TIMEOUT=30 exec "$PY" -B "$FANOUT" "$SESS_CAN" claude >/dev/null 2>&1 ) &
+( clean_env && cd "$CREPO" && PATH="$CBIN:$PATH" COUNCIL_REVIEW_TIMEOUT=30 exec "$PY" -B "$FANOUT" "$SESS_CAN" claude >/dev/null 2>&1 ) &
 CAN_PID=$!
 for _ in $(seq 1 40); do [ -s "$TMP/grandchild.pid" ] && break; sleep 0.05; done
 kill -TERM "$CAN_PID" 2>/dev/null || true
@@ -708,8 +732,8 @@ SESS_BAD_AGY="$TMP/sess-bad-agy"; (umask 077 && mkdir -p "$SESS_BAD_AGY/prompts"
 printf 'MODE=uncommitted\nCODEX_NATIVE=0\n' > "$SESS_BAD_AGY/target.env"
 printf 'PROMPT' > "$SESS_BAD_AGY/prompts/antigravity.md"
 ( clean_env && cd "$TMP" && HOME="$BAD_HOME" PATH="$FXBIN:$PATH" \
-    AGY_MODEL=gemini-4-carbon AGY_EFFORT=high AGY_FIXTURE="$FIX/agy-ok.json" \
-    REVIEW_TIMEOUT=30 "$PY" -B "$FANOUT" "$SESS_BAD_AGY" antigravity >/dev/null 2>&1 ) || true
+    COUNCIL_AGY_MODEL=gemini-4-carbon COUNCIL_AGY_EFFORT=high AGY_FIXTURE="$FIX/agy-ok.json" \
+    COUNCIL_REVIEW_TIMEOUT=30 "$PY" -B "$FANOUT" "$SESS_BAD_AGY" antigravity >/dev/null 2>&1 ) || true
 if grep -qF -- $'antigravity\texit 1\t' "$SESS_BAD_AGY/status.md" 2>/dev/null \
    && grep -qF -- $'\tnot launched\t' "$SESS_BAD_AGY/status.md" 2>/dev/null \
    && [ ! -s "$SESS_BAD_AGY/replies/antigravity.md" ]; then
@@ -735,7 +759,7 @@ SESS_PIPE="$TMP/sess-pipe"; (umask 077 && mkdir -p "$SESS_PIPE/prompts")
 printf 'MODE=uncommitted\nCODEX_NATIVE=0\n' > "$SESS_PIPE/target.env"
 printf 'PROMPT' > "$SESS_PIPE/prompts/antigravity.md"
 rm -f "$TMP/pipe-holder.pid"
-( clean_env && cd "$CREPO" && PATH="$PBIN:$PATH" AGY_MODEL=auto REVIEW_TIMEOUT=1 \
+( clean_env && cd "$CREPO" && PATH="$PBIN:$PATH" COUNCIL_AGY_MODEL=auto COUNCIL_REVIEW_TIMEOUT=1 \
     "$PY" -B "$FANOUT" "$SESS_PIPE" antigravity >/dev/null 2>&1 ) || true
 PH_PID=$(cat "$TMP/pipe-holder.pid" 2>/dev/null || true)
 if [ -n "$PH_PID" ] && ! kill -0 "$PH_PID" 2>/dev/null \

@@ -499,7 +499,7 @@ class ProcessRunner:
 
             if not cancelled and not timed_out and _pgid_alive(proc.pid):
                 # The CLI exited but left helpers in its process group; reap them
-                # so they cannot outlive REVIEW_TIMEOUT or escape cancellation.
+                # so they cannot outlive COUNCIL_REVIEW_TIMEOUT or escape cancellation.
                 self._terminate_pgid(proc, 1.0)
 
             out_str = b"".join(captured_chunks).decode("utf-8", errors="replace")
@@ -608,21 +608,21 @@ def main(argv: list[str]) -> int:
 
     # Resolve all settings and sources in-process (1 pass, zero settings.sh subprocess spawns).
     resolved = settings.resolve_all()
-    timeout_str = resolved["REVIEW_TIMEOUT"][0]
+    timeout_str = resolved["COUNCIL_REVIEW_TIMEOUT"][0]
     if not timeout_str.isdigit() or int(timeout_str) <= 0:
-        die(f"review_fanout.py: REVIEW_TIMEOUT must be a positive integer (got '{timeout_str}')")
+        die(f"review_fanout.py: COUNCIL_REVIEW_TIMEOUT must be a positive integer (got '{timeout_str}')")
     timeout_sec = int(timeout_str)
 
-    claude_model, _ = resolved["CLAUDE_MODEL"]
-    claude_effort, claude_effort_src = resolved["CLAUDE_EFFORT"]
-    codex_model, _ = resolved["CODEX_MODEL"]
-    codex_effort, codex_effort_src = resolved["CODEX_EFFORT"]
-    copilot_model, _ = resolved["COPILOT_MODEL"]
-    copilot_effort, copilot_effort_src = resolved["COPILOT_EFFORT"]
-    copilot_auto_tier, copilot_auto_tier_src = resolved["COPILOT_AUTO_TIER"]
-    agy_model_cfg, _ = resolved["AGY_MODEL"]
-    agy_model_order, _ = resolved["AGY_MODEL_ORDER"]
-    agy_effort_cfg, agy_effort_src = resolved["AGY_EFFORT"]
+    claude_model, _ = resolved["COUNCIL_CLAUDE_MODEL"]
+    claude_effort, claude_effort_src = resolved["COUNCIL_CLAUDE_EFFORT"]
+    codex_model, _ = resolved["COUNCIL_CODEX_MODEL"]
+    codex_effort, codex_effort_src = resolved["COUNCIL_CODEX_EFFORT"]
+    copilot_model, _ = resolved["COUNCIL_COPILOT_MODEL"]
+    copilot_effort, copilot_effort_src = resolved["COUNCIL_COPILOT_EFFORT"]
+    copilot_auto_tier, copilot_auto_tier_src = resolved["COUNCIL_COPILOT_AUTO_TIER"]
+    agy_model_cfg, _ = resolved["COUNCIL_AGY_MODEL"]
+    agy_model_order, _ = resolved["COUNCIL_AGY_MODEL_ORDER"]
+    agy_effort_cfg, agy_effort_src = resolved["COUNCIL_AGY_EFFORT"]
 
     prompts_dir = session / "prompts"
     missing = [
@@ -807,25 +807,25 @@ def main(argv: list[str]) -> int:
                                 and agy_pick(avail, "xhigh", [picked_fam]) is not None
                             ):
                                 agy_eff = "xhigh"
-                                agy_how = "first available of AGY_MODEL_ORDER, adversarial"
+                                agy_how = "first available of COUNCIL_AGY_MODEL_ORDER, adversarial"
                             else:
-                                agy_how = "first available of AGY_MODEL_ORDER"
+                                agy_how = "first available of COUNCIL_AGY_MODEL_ORDER"
                         else:
                             agy_go = 1
                             agy_model = ""
                             offered_ids = "\n".join(ln.split("\t", 1)[0] for ln in avail.splitlines() if ln)
                             with lf.open("a", encoding="utf-8") as lfh:
                                 lfh.write(
-                                    f"review_fanout.py: no AGY_MODEL_ORDER family ({agy_model_order}) "
+                                    f"review_fanout.py: no COUNCIL_AGY_MODEL_ORDER family ({agy_model_order}) "
                                     f"is offered at effort {agy_effort_cfg}. agy offers:\n{offered_ids}\n"
                                 )
                             problem_path.write_text(
-                                f"antigravity: no AGY_MODEL_ORDER model available at {agy_effort_cfg} (see log)\n",
+                                f"antigravity: no COUNCIL_AGY_MODEL_ORDER model available at {agy_effort_cfg} (see log)\n",
                                 encoding="utf-8",
                             )
                     else:
                         agy_model = order[0]
-                        agy_how = "first of AGY_MODEL_ORDER; agy models failed"
+                        agy_how = "first of COUNCIL_AGY_MODEL_ORDER; agy models failed"
                         with lf.open("a", encoding="utf-8") as lfh:
                             lfh.write(f"review_fanout.py: agy models failed (exit {mrc}); trying {agy_model}\n")
 
