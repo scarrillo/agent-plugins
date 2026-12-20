@@ -26,10 +26,10 @@ Both flags are **strictly opt-in per run** — omitted by default so standard `/
 
 - **`--criteria [<path>]`**: Evaluates the change against an explicit review checklist (shared with `pr-review-cycle`). Most users don't need to create any file — `--criteria` works out of the box with our built-in [`rules/default-review-rules.md`](rules/default-review-rules.md), automatically layers in your project's `review-rules.md` if one exists, or accepts a one-off `<path>`. See **[How `--criteria` works](#how---criteria-works)** below for everyday examples.
 - **`--adversarial`**: Switches every member to a challenge-review prompt (pressure-testing design choices, hidden assumptions, partial-failure/rollback states, races, and trust boundaries, requiring a concrete break scenario per finding) **and** escalates reasoning effort / tier on the CLIs that support it (unless you explicitly pinned a tier/effort):
-  - `codex` → packet mode (`codex exec -s read-only`) + `-c 'model_reasoning_effort="high"'` (when `CODEX_EFFORT` is at default)
-  - `claude` → `--effort high` (when `CLAUDE_EFFORT` is at default)
+  - `codex` → packet mode (`codex exec -s read-only`) + `-c 'model_reasoning_effort="high"'` (when `COUNCIL_CODEX_EFFORT` is at default)
+  - `claude` → `--effort high` (when `COUNCIL_CLAUDE_EFFORT` is at default)
   - `copilot` → Fusion router `--auto-tier intelligence` (or pinned `--reasoning-effort high`, when at default)
-  - `antigravity` → upgrades the chosen `AGY_MODEL_ORDER` family to `xhigh` if `agy models` offers it (e.g. `gemini-4-neon/xhigh`), keeping `high` otherwise
+  - `antigravity` → upgrades the chosen `COUNCIL_AGY_MODEL_ORDER` family to `xhigh` if `agy models` offers it (e.g. `gemini-4-neon/xhigh`), keeping `high` otherwise
 
 Full settings are defined at the bottom of this document.
 
@@ -101,14 +101,14 @@ Detected at run time. The council lead is the model you run the skill with.
 
 | Member        | CLI       | Default model                                                                        | Kept read-only by                                                                          |
 | ------------- | --------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
-| `codex`       | `codex`   | The current CLI default or use `CODEX_MODEL` to pin a different model                | the built-in `codex review` on a clean tree (with no focus, criteria, or `--adversarial`), else a read-only `codex exec` over the packet |
-| `claude`      | `claude`  | The current CLI default or use `CLAUDE_MODEL` to pin a different model               | `--restricted`, file tools only, no MCP                                                    |
+| `codex`       | `codex`   | The current CLI default or use `COUNCIL_CODEX_MODEL` to pin a different model        | the built-in `codex review` on a clean tree (with no focus, criteria, or `--adversarial`), else a read-only `codex exec` over the packet |
+| `claude`      | `claude`  | The current CLI default or use `COUNCIL_CLAUDE_MODEL` to pin a different model       | `--restricted`, file tools only, no MCP                                                    |
 | `copilot`     | `copilot` | Uses Copilot Fusion router at the `balance` tier. Fusion chooses which model to use. | file tools only; GitHub MCP tools removed, nothing reaches github.com                      |
 | `antigravity` | `agy`     | first available of Gemini 4 Neon, Gemini 4 Carbon, Gemini 3.8 Flash, at `high` effort | session deny rules for commands, writes, URLs, and MCP (run in plan mode, which only changes the prompt) |
 
 **Copilot Fusion** is GitHub's per-task model router, not a model: it picks
 from the models your plan allows, which can include Claude. The council
-runs it at `balance`; `intelligence` is the High/Max profile and costs more. Every run records the pick. For a guaranteed non-Anthropic voice, pin one with `COPILOT_MODEL=gpt-5.6-sol`; effort is a per-model setting, so `COPILOT_EFFORT` applies only to a pinned model.
+runs it at `balance`; `intelligence` is the High/Max profile and costs more. Every run records the pick. For a guaranteed non-Anthropic voice, pin one with `COUNCIL_COPILOT_MODEL=gpt-5.6-sol`; effort is a per-model setting, so `COUNCIL_COPILOT_EFFORT` applies only to a pinned model.
 
 ### Code Review Targets
 
@@ -127,7 +127,7 @@ Every run leaves its packet, prompts, replies, logs, and a `status.md` under `~/
 copilot      ok  25s   gpt-6.1-sol (Fusion/balance picked gpt-6.1-sol)
 claude       ok  77s   claude-fable-5-1
 codex        ok  304s  gpt-6-astra
-antigravity  ok  340s  gemini-4-neon/high (first available of AGY_MODEL_ORDER)
+antigravity  ok  340s  gemini-4-neon/high (first available of COUNCIL_AGY_MODEL_ORDER)
 ```
 
 ## Install and update
@@ -159,22 +159,22 @@ In Claude Code you can also install it as a plugin from this repo's marketplace;
 
 ## Settings
 
-Defaults live in `~/.council/review-council.env`, with an optional per-repo `.council/review-council.env`. Precedence, highest first: environment variable for the run, repo file, home file, built-in default. Say `/review-council settings` to see or change them; a phrase inside a review request ("copilot at intelligence this time") overrides for that run only.
+Defaults live in `~/.council/review-council.env`, with an optional per-repo `.council/review-council.env`. Precedence, highest first: `COUNCIL_*` environment variable for the run, repo file, home file, built-in default. (Legacy unprefixed keys in existing `.env` files remain supported for backwards compatibility, while unprefixed environment variables are ignored so host-CLI exports like `CLAUDE_EFFORT` or `COPILOT_AUTO_TIER` never collide.) Say `/review-council settings` to see or change them; a phrase inside a review request ("copilot at intelligence this time") overrides for that run only.
 
-| Key                 | Default            | Meaning                                                                                  |
-| ------------------- | ------------------ | ---------------------------------------------------------------------------------------- |
-| `MEMBERS`           | all detected       | default member list, e.g. `codex, copilot`                                               |
-| `RUN_MODE`          | `ask`              | `wait` or `background` skips the question; `--wait` / `--background` on a run always win |
-| `REVIEW_TIMEOUT`    | `900`              | seconds per member                                                                       |
-| `CLAUDE_MODEL`      | CLI default        | `claude -p --model`                                                                      |
-| `CLAUDE_EFFORT`     | CLI default        | `claude -p --effort` (`--adversarial` uses `high` when at default)                       |
-| `CODEX_MODEL`       | CLI default        | codex model for native and packet runs                                                   |
-| `CODEX_EFFORT`      | CLI default        | codex `model_reasoning_effort` (`--adversarial` uses `high` when at default)             |
-| `COPILOT_MODEL`     | `fusion`           | router, a pinned id such as `gpt-5.6-sol`, or empty for Copilot's own default            |
-| `COPILOT_AUTO_TIER` | `balance`          | Fusion profile; `intelligence` is the higher tier                                        |
-| `COPILOT_EFFORT`    | `medium`           | `--reasoning-effort`, sent only for a pinned Copilot model                               |
-| `AGY_MODEL`         | `auto`             | `auto` picks from `AGY_MODEL_ORDER`; a family such as `gemini-4-carbon` pins it; empty = agy's configured default |
-| `AGY_MODEL_ORDER`   | `gemini-4-neon, gemini-4-carbon, gemini-3.8-flash` | Families `auto` tries, in order |
-| `AGY_EFFORT`        | `high`             | Antigravity `--effort`: low, medium, high, xhigh, max. Carbon stops at `high`; Neon at `xhigh` |
+| Key                         | Default            | Meaning                                                                                  |
+| --------------------------- | ------------------ | ---------------------------------------------------------------------------------------- |
+| `COUNCIL_MEMBERS`           | all detected       | default member list, e.g. `codex, copilot`                                               |
+| `COUNCIL_RUN_MODE`          | `ask`              | `wait` or `background` skips the question; `--wait` / `--background` on a run always win |
+| `COUNCIL_REVIEW_TIMEOUT`    | `900`              | seconds per member                                                                       |
+| `COUNCIL_CLAUDE_MODEL`      | CLI default        | `claude -p --model`                                                                      |
+| `COUNCIL_CLAUDE_EFFORT`     | CLI default        | `claude -p --effort` (`--adversarial` uses `high` when at default)                       |
+| `COUNCIL_CODEX_MODEL`       | CLI default        | codex model for native and packet runs                                                   |
+| `COUNCIL_CODEX_EFFORT`      | CLI default        | codex `model_reasoning_effort` (`--adversarial` uses `high` when at default)             |
+| `COUNCIL_COPILOT_MODEL`     | `fusion`           | router, a pinned id such as `gpt-5.6-sol`, or empty for Copilot's own default            |
+| `COUNCIL_COPILOT_AUTO_TIER` | `balance`          | Fusion profile; `intelligence` is the higher tier                                        |
+| `COUNCIL_COPILOT_EFFORT`    | `medium`           | `--reasoning-effort`, sent only for a pinned Copilot model                               |
+| `COUNCIL_AGY_MODEL`         | `auto`             | `auto` picks from `COUNCIL_AGY_MODEL_ORDER`; a family such as `gemini-4-carbon` pins it; empty = agy's configured default |
+| `COUNCIL_AGY_MODEL_ORDER`   | `gemini-4-neon, gemini-4-carbon, gemini-3.8-flash` | Families `auto` tries, in order |
+| `COUNCIL_AGY_EFFORT`        | `high`             | Antigravity `--effort`: low, medium, high, xhigh, max. Carbon stops at `high`; Neon at `xhigh` |
 
-With `AGY_MODEL=auto`, the council asks `agy models` which models your Antigravity account offers and uses the first family in `AGY_MODEL_ORDER` available at `AGY_EFFORT`, so accounts without Neon fall back to Carbon, then Flash. If none is available, the antigravity member is skipped and the log lists what agy offers.
+With `COUNCIL_AGY_MODEL=auto`, the council asks `agy models` which models your Antigravity account offers and uses the first family in `COUNCIL_AGY_MODEL_ORDER` available at `COUNCIL_AGY_EFFORT`, so accounts without Neon fall back to Carbon, then Flash. If none is available, the antigravity member is skipped and the log lists what agy offers.

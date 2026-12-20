@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """settings.py — persistent defaults for review-council (Python 3.9+ stdlib only).
 
-Precedence (highest first): environment variable → repo file → home file → built-in.
+Precedence (highest first): COUNCIL_* environment variable → repo file → home file → built-in.
   repo file: <git toplevel or cwd>/.council/review-council.env
   home file: ~/.council/review-council.env
 Files are plain KEY=value lines (# comments allowed) and are read as data, never sourced.
+Legacy unprefixed keys (e.g. CLAUDE_EFFORT) are still accepted in .env files and CLI subcommands,
+but never read from os.environ so host CLIs exporting unprefixed vars cannot override council settings.
 """
 from __future__ import annotations
 
@@ -24,24 +26,32 @@ for _stream in (sys.stdout, sys.stderr):
 
 # (key, default, allowed_regex, description)
 SPEC: tuple[tuple[str, str, str, str], ...] = (
-    ("MEMBERS", "", r"^[a-z, ]*$", "default members (comma list); empty = every detected CLI"),
-    ("RUN_MODE", "ask", r"^(ask|wait|background)$", "what to do when neither --wait nor --background is given"),
-    ("REVIEW_TIMEOUT", "900", r"^[1-9][0-9]*$", "seconds per member (positive)"),
-    ("CLAUDE_MODEL", "", r"^[A-Za-z0-9._:-]*$", "claude -p --model (empty = CLI default)"),
-    ("CLAUDE_EFFORT", "", r"^(low|medium|high|xhigh|max)?$", "claude -p --effort (empty = CLI default; --adversarial uses high when default)"),
-    ("CODEX_MODEL", "", r"^[A-Za-z0-9._:-]*$", "codex model (empty = CLI default)"),
-    ("CODEX_EFFORT", "", r"^(none|minimal|low|medium|high|xhigh)?$", "codex model_reasoning_effort (empty = CLI default; --adversarial uses high when default)"),
-    ("COPILOT_MODEL", "fusion", r"^[A-Za-z0-9._:-]*$", "copilot --model; fusion = GitHub router; empty = CLI default"),
-    ("COPILOT_AUTO_TIER", "balance", r"^(balance|intelligence)$", "Fusion profile; balance = app Standard"),
-    ("COPILOT_EFFORT", "medium", r"^(none|minimal|low|medium|high|xhigh|max)$", "--reasoning-effort for a pinned copilot model"),
-    ("AGY_MODEL", "auto", r"^[A-Za-z0-9._:-]*$", "antigravity --model family; auto = first of AGY_MODEL_ORDER agy offers; empty = configured default"),
-    ("AGY_MODEL_ORDER", "gemini-4-neon, gemini-4-carbon, gemini-3.8-flash", r"^[A-Za-z0-9._:, -]*$", "families AGY_MODEL=auto tries, in order (comma list)"),
-    ("AGY_EFFORT", "high", r"^(low|medium|high|xhigh|max)$", "antigravity --effort (high = agy default)"),
+    ("COUNCIL_MEMBERS", "", r"^[a-z, ]*$", "default members (comma list); empty = every detected CLI"),
+    ("COUNCIL_RUN_MODE", "ask", r"^(ask|wait|background)$", "what to do when neither --wait nor --background is given"),
+    ("COUNCIL_REVIEW_TIMEOUT", "900", r"^[1-9][0-9]*$", "seconds per member (positive)"),
+    ("COUNCIL_CLAUDE_MODEL", "", r"^[A-Za-z0-9._:-]*$", "claude -p --model (empty = CLI default)"),
+    ("COUNCIL_CLAUDE_EFFORT", "", r"^(low|medium|high|xhigh|max)?$", "claude -p --effort (empty = CLI default; --adversarial uses high when default)"),
+    ("COUNCIL_CODEX_MODEL", "", r"^[A-Za-z0-9._:-]*$", "codex model (empty = CLI default)"),
+    ("COUNCIL_CODEX_EFFORT", "", r"^(none|minimal|low|medium|high|xhigh)?$", "codex model_reasoning_effort (empty = CLI default; --adversarial uses high when default)"),
+    ("COUNCIL_COPILOT_MODEL", "fusion", r"^[A-Za-z0-9._:-]*$", "copilot --model; fusion = GitHub router; empty = CLI default"),
+    ("COUNCIL_COPILOT_AUTO_TIER", "balance", r"^(balance|intelligence)$", "Fusion profile; balance = app Standard"),
+    ("COUNCIL_COPILOT_EFFORT", "medium", r"^(none|minimal|low|medium|high|xhigh|max)$", "--reasoning-effort for a pinned copilot model"),
+    ("COUNCIL_AGY_MODEL", "auto", r"^[A-Za-z0-9._:-]*$", "antigravity --model family; auto = first of COUNCIL_AGY_MODEL_ORDER agy offers; empty = configured default"),
+    ("COUNCIL_AGY_MODEL_ORDER", "gemini-4-neon, gemini-4-carbon, gemini-3.8-flash", r"^[A-Za-z0-9._:, -]*$", "families COUNCIL_AGY_MODEL=auto tries, in order (comma list)"),
+    ("COUNCIL_AGY_EFFORT", "high", r"^(low|medium|high|xhigh|max)$", "antigravity --effort (high = agy default)"),
 )
 
 SPEC_MAP: dict[str, tuple[str, str, str]] = {k: (d, r, desc) for k, d, r, desc in SPEC}
+CANONICAL_TO_LEGACY: dict[str, str] = {k: k[len("COUNCIL_") :] for k, _, _, _ in SPEC}
+LEGACY_TO_CANONICAL: dict[str, str] = {v: k for k, v in CANONICAL_TO_LEGACY.items()}
 EFFORT_SUFFIXES = ("-low", "-medium", "-high", "-xhigh", "-max")
 USAGE = "usage: settings.py show | get KEY | source KEY | set KEY VALUE [--repo] | unset KEY [--repo] | path [--repo]"
+
+
+def normalize_key(raw_key: str) -> str | None:
+    if raw_key in SPEC_MAP:
+        return raw_key
+    return LEGACY_TO_CANONICAL.get(raw_key)
 
 
 def resolve_paths() -> tuple[Path, Path]:
@@ -80,10 +90,11 @@ def parse_env_file(path: Path) -> dict[str, str]:
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return {}
-    for raw_line in text.splitlines():
-        m = re.match(r"^[ \t]*([A-Z_][A-Z0-9_]*)=(.*)$", raw_line)
+    for raw_line in text.split("\n"):
+        line = raw_line.rstrip("\r")
+        m = re.match(r"^[ \t]*([A-Z_][A-Z0-9_]*)=(.*)$", line)
         if m:
-            found[m.group(1)] = m.group(2).rstrip(" \t\r\n")
+            found[m.group(1)] = m.group(2).rstrip(" \t")
     return found
 
 
@@ -95,12 +106,12 @@ def validate(key: str, value: str) -> bool:
     if not re.fullmatch(pattern, value):
         print(f"settings.py: invalid {key}='{value}' (expected {pattern})", file=sys.stderr)
         return False
-    if key in ("AGY_MODEL", "AGY_MODEL_ORDER"):
+    if key in ("COUNCIL_AGY_MODEL", "COUNCIL_AGY_MODEL_ORDER"):
         for fam in value.replace(",", " ").split():
             if fam.endswith(EFFORT_SUFFIXES):
                 print(
                     f"settings.py: invalid {key}='{value}': list model families "
-                    "(e.g. gemini-3.8-flash) and set the effort with AGY_EFFORT",
+                    "(e.g. gemini-3.8-flash) and set the effort with COUNCIL_AGY_EFFORT",
                     file=sys.stderr,
                 )
                 return False
@@ -112,19 +123,18 @@ def effective_from_maps(
     repo_vals: dict[str, str],
     home_vals: dict[str, str],
 ) -> tuple[str, str]:
+    legacy_key = CANONICAL_TO_LEGACY[key]
     if key in os.environ:
         val = os.environ[key]
         if validate(key, val):
             return val, "env"
         print(f"settings.py: ignoring invalid environment override for {key}", file=sys.stderr)
-    if key in repo_vals:
-        val = repo_vals[key]
-        if validate(key, val):
-            return val, "repo"
-    if key in home_vals:
-        val = home_vals[key]
-        if validate(key, val):
-            return val, "home"
+    for layer_name, vals in (("repo", repo_vals), ("home", home_vals)):
+        for cand_key in (key, legacy_key):
+            if cand_key in vals:
+                val = vals[cand_key]
+                if validate(key, val):
+                    return val, layer_name
     return SPEC_MAP[key][0], "default"
 
 
@@ -175,7 +185,14 @@ def write_key(mode: str, key: str, value: str, target: Path) -> bool:
             print(f"settings.py: could not read {target}", file=sys.stderr)
             return False
 
-        key_re = re.compile(rb"^[ \t]*" + re.escape(key.encode("utf-8")) + rb"=")
+        legacy_key = CANONICAL_TO_LEGACY[key]
+        key_re = re.compile(
+            rb"^[ \t]*(?:"
+            + re.escape(key.encode("utf-8"))
+            + rb"|"
+            + re.escape(legacy_key.encode("utf-8"))
+            + rb")="
+        )
         kept = [ln for ln in raw_lines if not key_re.match(ln)]
         if kept and not kept[-1].endswith(b"\n"):
             kept[-1] += b"\n"
@@ -213,29 +230,31 @@ def main(argv: list[str]) -> int:
     if cmd == "show":
         repo_vals = parse_env_file(repo_file)
         home_vals = parse_env_file(home_file)
-        print(f"{'KEY':<18} {'VALUE':<14} {'SOURCE':<8} DESCRIPTION")
+        print(f"{'KEY':<26} {'VALUE':<14} {'SOURCE':<8} DESCRIPTION")
         for key, _, _, desc in SPEC:
             val, src = effective_from_maps(key, repo_vals, home_vals)
             disp = val if val else "(empty)"
-            print(f"{key:<18} {disp:<14} {src:<8} {desc}")
+            print(f"{key:<26} {disp:<14} {src:<8} {desc}")
         print()
         print(f"home file: {home_file}{'' if safe_is_file(home_file) else ' (absent)'}")
         print(f"repo file: {repo_file}{'' if safe_is_file(repo_file) else ' (absent)'}")
         return 0
 
     if cmd in ("get", "source"):
-        key = args[0] if args else ""
-        if key not in SPEC_MAP:
-            print(f"settings.py: unknown key '{key}'", file=sys.stderr)
+        raw_key = args[0] if args else ""
+        key = normalize_key(raw_key)
+        if key is None:
+            print(f"settings.py: unknown key '{raw_key}'", file=sys.stderr)
             return 2
         val, src = effective_from_maps(key, parse_env_file(repo_file), parse_env_file(home_file))
         print(val if cmd == "get" else src)
         return 0
 
     if cmd in ("set", "unset"):
-        key = args[0] if args else ""
-        if key not in SPEC_MAP:
-            print(f"settings.py: unknown key '{key}'", file=sys.stderr)
+        raw_key = args[0] if args else ""
+        key = normalize_key(raw_key)
+        if key is None:
+            print(f"settings.py: unknown key '{raw_key}'", file=sys.stderr)
             return 2
         if cmd == "set":
             if len(args) < 2:

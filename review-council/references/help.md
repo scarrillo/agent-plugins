@@ -18,7 +18,7 @@ Packages a diff + intent and fans it out in parallel to every installed agent CL
 - **One-run overrides:** `copilot at intelligence`, `pin copilot to gpt-5.6-sol`, `timeout 20 minutes`
 
 ### Persistent Settings (`~/.council/review-council.env` or `--repo`)
-- `/review-council settings` — view or edit defaults (`MEMBERS`, `RUN_MODE`, `REVIEW_TIMEOUT`, `CLAUDE_MODEL`/`CLAUDE_EFFORT`, `CODEX_MODEL`/`CODEX_EFFORT`, `COPILOT_MODEL`/`COPILOT_AUTO_TIER`/`COPILOT_EFFORT`, `AGY_MODEL`/`AGY_MODEL_ORDER`/`AGY_EFFORT`)
+- `/review-council settings` — view or edit defaults (`COUNCIL_MEMBERS`, `COUNCIL_RUN_MODE`, `COUNCIL_REVIEW_TIMEOUT`, `COUNCIL_CLAUDE_MODEL`/`COUNCIL_CLAUDE_EFFORT`, `COUNCIL_CODEX_MODEL`/`COUNCIL_CODEX_EFFORT`, `COUNCIL_COPILOT_MODEL`/`COUNCIL_COPILOT_AUTO_TIER`/`COUNCIL_COPILOT_EFFORT`, `COUNCIL_AGY_MODEL`/`COUNCIL_AGY_MODEL_ORDER`/`COUNCIL_AGY_EFFORT`)
 
 ### Examples
 - `/review-council uncommitted --wait`
