@@ -130,14 +130,11 @@ def effective_from_maps(
             return val, "env"
         print(f"settings.py: ignoring invalid environment override for {key}", file=sys.stderr)
     for layer_name, vals in (("repo", repo_vals), ("home", home_vals)):
-        if key in vals:
-            val = vals[key]
-            if validate(key, val):
-                return val, layer_name
-        elif legacy_key in vals:
-            val = vals[legacy_key]
-            if validate(key, val):
-                return val, layer_name
+        for cand_key in (key, legacy_key):
+            if cand_key in vals:
+                val = vals[cand_key]
+                if validate(key, val):
+                    return val, layer_name
     return SPEC_MAP[key][0], "default"
 
 

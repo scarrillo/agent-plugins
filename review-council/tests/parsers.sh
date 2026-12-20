@@ -182,12 +182,29 @@ fi
 # never register as env overrides and never shadow persisted .env settings.
 printf 'CLAUDE_EFFORT=low\n' > "$TMP/i19-home.env"
 i19_def_src=$( clean_env && cd "$TMP" && CLAUDE_EFFORT=medium COPILOT_AUTO_TIER=intelligence "$PY" -B "$S" source COUNCIL_CLAUDE_EFFORT )
+i19_cop_src=$( clean_env && cd "$TMP" && COPILOT_AUTO_TIER=intelligence COPILOT_MODEL=gpt-5.6-sol "$PY" -B "$S" source COUNCIL_COPILOT_AUTO_TIER )
+i19_mod_src=$( clean_env && cd "$TMP" && COPILOT_AUTO_TIER=intelligence COPILOT_MODEL=gpt-5.6-sol "$PY" -B "$S" source COUNCIL_COPILOT_MODEL )
 i19_home_val=$( clean_env && cd "$TMP" && REVIEW_COUNCIL_HOME_FILE="$TMP/i19-home.env" CLAUDE_EFFORT=medium "$PY" -B "$S" get COUNCIL_CLAUDE_EFFORT )
 i19_home_src=$( clean_env && cd "$TMP" && REVIEW_COUNCIL_HOME_FILE="$TMP/i19-home.env" CLAUDE_EFFORT=medium "$PY" -B "$S" source CLAUDE_EFFORT )
-if [ "$i19_def_src" = "default" ] && [ "$i19_home_val" = "low" ] && [ "$i19_home_src" = "home" ]; then
-  echo "ok    settings.py ignores ambient unprefixed CLAUDE_EFFORT and COPILOT_AUTO_TIER in os.environ"
+if [ "$i19_def_src" = "default" ] && [ "$i19_cop_src" = "default" ] && [ "$i19_mod_src" = "default" ] \
+   && [ "$i19_home_val" = "low" ] && [ "$i19_home_src" = "home" ]; then
+  echo "ok    settings.py ignores ambient unprefixed CLAUDE_EFFORT, COPILOT_AUTO_TIER, and COPILOT_MODEL in os.environ"
 else
-  echo "FAIL  issue #19 env isolation: def_src='$i19_def_src' home_val='$i19_home_val' home_src='$i19_home_src'"; fails=$((fails + 1))
+  echo "FAIL  issue #19 env isolation: claude_src='$i19_def_src' cop_src='$i19_cop_src' mod_src='$i19_mod_src' home_val='$i19_home_val' home_src='$i19_home_src'"; fails=$((fails + 1))
+fi
+
+# Same-file canonical vs legacy precedence: COUNCIL_* wins in either line order, valid empty COUNCIL_*="" does not fall back to legacy,
+# and invalid COUNCIL_* warns and falls back to a valid legacy key in the same file.
+printf 'COUNCIL_CLAUDE_EFFORT=high\nCLAUDE_EFFORT=low\nCLAUDE_MODEL=legacy-m\nCOUNCIL_CLAUDE_MODEL=\nCOUNCIL_CODEX_EFFORT=bogus\nCODEX_EFFORT=medium\n' > "$TMP/samefile-a.env"
+printf 'CLAUDE_EFFORT=low\nCOUNCIL_CLAUDE_EFFORT=max\n' > "$TMP/samefile-b.env"
+sf_a_eff=$( clean_env && cd "$TMP" && REVIEW_COUNCIL_HOME_FILE="$TMP/samefile-a.env" "$PY" -B "$S" get COUNCIL_CLAUDE_EFFORT 2>/dev/null )
+sf_a_mod=$( clean_env && cd "$TMP" && REVIEW_COUNCIL_HOME_FILE="$TMP/samefile-a.env" "$PY" -B "$S" get COUNCIL_CLAUDE_MODEL 2>/dev/null )
+sf_a_fbk=$( clean_env && cd "$TMP" && REVIEW_COUNCIL_HOME_FILE="$TMP/samefile-a.env" "$PY" -B "$S" get COUNCIL_CODEX_EFFORT 2>/dev/null )
+sf_b_eff=$( clean_env && cd "$TMP" && REVIEW_COUNCIL_HOME_FILE="$TMP/samefile-b.env" "$PY" -B "$S" get COUNCIL_CLAUDE_EFFORT 2>/dev/null )
+if [ "$sf_a_eff" = "high" ] && [ -z "$sf_a_mod" ] && [ "$sf_a_fbk" = "medium" ] && [ "$sf_b_eff" = "max" ]; then
+  echo "ok    settings.py enforces same-file COUNCIL_* precedence (both line orders, empty clear, invalid fallback)"
+else
+  echo "FAIL  same-file precedence: a_eff='$sf_a_eff' a_mod='$sf_a_mod' a_fbk='$sf_a_fbk' b_eff='$sf_b_eff'"; fails=$((fails + 1))
 fi
 
 # Shared rules sync: keep default-review-rules.md and example-review-rules.md identical across skills.
