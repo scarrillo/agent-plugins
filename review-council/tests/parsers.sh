@@ -1026,6 +1026,75 @@ else
   echo "FAIL  agy stale log non-launch: calls='$(cat "$AGY_CLEAN_STALE" 2>/dev/null)' reply='$(cat "$SESS_AGCS/replies/antigravity.md" 2>/dev/null)' status='$(cat "$SESS_AGCS/status.md" 2>/dev/null)'"; fails=$((fails + 1))
 fi
 
+# SIGTERM cancellation (143) still cleans up the spawned agy conversation UUID from init.
+AGY_CLEAN_CAN="$TMP/agy-clean-can.log"; : > "$AGY_CLEAN_CAN"
+SESS_AGCC="$TMP/sess-agcc"; (umask 077 && mkdir -p "$SESS_AGCC/prompts")
+printf 'MODE=uncommitted\nCODEX_NATIVE=0\n' > "$SESS_AGCC/target.env"
+printf 'PROMPT' > "$SESS_AGCC/prompts/antigravity.md"
+( clean_env && cd "$TMP" && PATH="$AGYCBIN:$PATH" \
+    COUNCIL_AGY_MODEL=gemini-4-carbon COUNCIL_AGY_EFFORT=high COUNCIL_REVIEW_TIMEOUT=30 \
+    AGY_CLEAN_CALLS="$AGY_CLEAN_CAN" AGY_STUB_MODE=timeout AGY_STUB_CID="$CID2" \
+    exec "$PY" -B "$FANOUT" "$SESS_AGCC" antigravity >/dev/null 2>&1 ) &
+AGC_PID=$!
+for _ in $(seq 1 60); do [ -s "$SESS_AGCC/logs/antigravity.log.json" ] && break; sleep 0.05; done
+kill -TERM "$AGC_PID" 2>/dev/null || true
+wait "$AGC_PID" 2>/dev/null; agc_rc=$?
+if [ "$agc_rc" = 143 ] \
+   && grep -qF -- $'antigravity\tcancelled\t' "$SESS_AGCC/status.md" 2>/dev/null \
+   && [ "$(cat "$AGY_CLEAN_CAN" 2>/dev/null)" = "conversations clean --yes $CID2" ]; then
+  echo "ok    review_fanout.py cleans agy conversation from init event after SIGTERM cancellation (143)"
+else
+  echo "FAIL  agy SIGTERM cleanup: rc=$agc_rc status='$(cat "$SESS_AGCC/status.md" 2>/dev/null)' clean='$(cat "$AGY_CLEAN_CAN" 2>/dev/null)'"; fails=$((fails + 1))
+fi
+
+# Hung agy cleanup subprocess is SIGKILLed with its process group on timeout, and unwritable log paths do not raise.
+HAGYBIN="$TMP/hagybin"; mkdir -p "$HAGYBIN"
+cat > "$HAGYBIN/agy" <<EOF
+#!/usr/bin/env bash
+if [ "\${1:-}" = conversations ]; then
+  ( trap "" TERM; sleep 30 ) &
+  echo \$! > "$TMP/hagy-gc.pid"
+  sleep 30
+fi
+exit 0
+EOF
+chmod +x "$HAGYBIN/agy"
+rm -f "$TMP/hagy-gc.pid"
+hagy_out=$( clean_env && PATH="$HAGYBIN:$PATH" "$PY" -B - "$HERE/../scripts" "$TMP/hagy.log" "$TMP/hagy-gc.pid" "$CID1" <<'PYHAGY' 2>&1
+import os, pathlib, sys, time
+sys.path.insert(0, sys.argv[1])
+import review_fanout as rf
+log_p = pathlib.Path(sys.argv[2])
+gc_p = pathlib.Path(sys.argv[3])
+cid = sys.argv[4]
+rf.cleanup_agy_conversation(cid, log_p, timeout_sec=0.4)
+time.sleep(0.15)
+gc_pid = int(gc_p.read_text().strip()) if gc_p.is_file() else 0
+alive = False
+if gc_pid:
+    try:
+        os.kill(gc_pid, 0)
+        alive = True
+        try:
+            if pathlib.Path(f"/proc/{gc_pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z":
+                alive = False
+        except OSError:
+            pass
+    except ProcessLookupError:
+        alive = False
+if alive:
+    os.kill(gc_pid, 9)
+# Unwritable log path (directory) must never raise OSError from cleanup_agy_conversation.
+rf.cleanup_agy_conversation(cid, pathlib.Path(sys.argv[1]), timeout_sec=0.2)
+print(f"gc_seen={bool(gc_pid)} gc_alive={alive} timed_out={'timed out' in log_p.read_text()}")
+PYHAGY
+)
+if [ "$hagy_out" = "gc_seen=True gc_alive=False timed_out=True" ]; then
+  echo "ok    cleanup_agy_conversation SIGKILLs hung cleanup process group and ignores unwritable log paths"
+else
+  echo "FAIL  hung agy cleanup / unwritable log: '$hagy_out'"; fails=$((fails + 1))
+fi
+
 RC_BODY_BYTES=$(awk 'NR==1 && /^---$/{f=1;next} f && /^---$/{f=0;next} !f' "$HERE/../SKILL.md" | wc -c | tr -d ' ')
 if [ "$RC_BODY_BYTES" -lt 24000 ]; then
   echo "ok    review-council/SKILL.md body under 24,000-byte preloaded budget (${RC_BODY_BYTES}B)"

@@ -290,31 +290,44 @@ def parse_agy_reply(json_path: Path, reply_path: Path) -> tuple[str, str, bool]:
     return status, conv_id, conflict
 
 
-def cleanup_agy_conversation(conv_id: str, log_path: Path, retry_active: bool = False) -> None:
+def _best_effort_log(log_path: Path, line: str) -> None:
+    try:
+        with log_path.open("a", encoding="utf-8") as lfh:
+            lfh.write(line)
+    except OSError:
+        pass
+
+
+def cleanup_agy_conversation(
+    conv_id: str,
+    log_path: Path,
+    retry_active: bool = False,
+    timeout_sec: float = 10.0,
+) -> None:
     """Best-effort delete of the exact throwaway agy conversation spawned for this review."""
     cid = _valid_uuid(conv_id)
     if not cid:
         return
     lead_id = os.environ.get("ANTIGRAVITY_CONVERSATION_ID", "").strip()
     if lead_id and cid.lower() == lead_id.lower():
-        with log_path.open("a", encoding="utf-8") as lfh:
-            lfh.write(f"review_fanout.py: refusing to clean conversation matching ANTIGRAVITY_CONVERSATION_ID ({cid})\n")
+        _best_effort_log(
+            log_path,
+            f"review_fanout.py: refusing to clean conversation matching ANTIGRAVITY_CONVERSATION_ID ({cid})\n",
+        )
         return
 
-    deadline = time.monotonic() + 10.0
+    deadline = time.monotonic() + max(timeout_sec, 0.1)
     attempts = 2 if retry_active else 1
     for attempt in range(attempts):
         if attempt > 0:
             rem_before = deadline - time.monotonic()
             if rem_before <= 0.1:
-                with log_path.open("a", encoding="utf-8") as lfh:
-                    lfh.write(f"review_fanout.py: agy conversation cleanup timed out before retry for {cid}\n")
+                _best_effort_log(log_path, f"review_fanout.py: agy conversation cleanup timed out before retry for {cid}\n")
                 return
             time.sleep(min(0.5, rem_before / 2.0))
         rem = deadline - time.monotonic()
         if rem <= 0:
-            with log_path.open("a", encoding="utf-8") as lfh:
-                lfh.write(f"review_fanout.py: agy conversation cleanup timed out for {cid}\n")
+            _best_effort_log(log_path, f"review_fanout.py: agy conversation cleanup timed out for {cid}\n")
             return
         proc: subprocess.Popen[bytes] | None = None
         try:
@@ -345,32 +358,30 @@ def cleanup_agy_conversation(conv_id: str, log_path: Path, retry_active: bool = 
                             stream.close()
                         except OSError:
                             pass
-            with log_path.open("a", encoding="utf-8") as lfh:
-                lfh.write(f"review_fanout.py: agy conversation cleanup timed out for {cid}\n")
+            _best_effort_log(log_path, f"review_fanout.py: agy conversation cleanup timed out for {cid}\n")
             return
         except OSError as exc:
-            with log_path.open("a", encoding="utf-8") as lfh:
-                lfh.write(f"review_fanout.py: agy conversation cleanup failed to start for {cid}: {exc}\n")
+            _best_effort_log(log_path, f"review_fanout.py: agy conversation cleanup failed to start for {cid}: {exc}\n")
             return
 
         out_txt = out_b.decode("utf-8", errors="replace").strip()
         err_txt = err_b.decode("utf-8", errors="replace").strip()
         combined = " | ".join(part for part in (out_txt, err_txt) if part)
         if proc.returncode == 0 and DELETED_COUNT_RE.search(out_txt):
-            with log_path.open("a", encoding="utf-8") as lfh:
-                lfh.write(f"review_fanout.py: cleaned agy conversation {cid}: {combined}\n")
+            _best_effort_log(log_path, f"review_fanout.py: cleaned agy conversation {cid}: {combined}\n")
             return
         if attempt + 1 >= attempts:
-            with log_path.open("a", encoding="utf-8") as lfh:
-                if proc.returncode == 0:
-                    lfh.write(
-                        f"review_fanout.py: agy conversation cleanup unconfirmed (0 deleted) for {cid}: "
-                        f"{combined or 'no output'}\n"
-                    )
-                else:
-                    lfh.write(
-                        f"review_fanout.py: agy conversation cleanup exited {proc.returncode} for {cid}: {combined}\n"
-                    )
+            if proc.returncode == 0:
+                _best_effort_log(
+                    log_path,
+                    f"review_fanout.py: agy conversation cleanup unconfirmed (0 deleted) for {cid}: "
+                    f"{combined or 'no output'}\n",
+                )
+            else:
+                _best_effort_log(
+                    log_path,
+                    f"review_fanout.py: agy conversation cleanup exited {proc.returncode} for {cid}: {combined}\n",
+                )
 
 
 def agy_pick(avail_text: str, effort: str, families: list[str]) -> str | None:
@@ -1032,8 +1043,10 @@ def main(argv: list[str]) -> int:
             if agy_launched and lf_json.is_file() and lf_json.stat().st_size > 0:
                 agy_status, agy_conv_id, agy_conv_conflict = parse_agy_reply(lf_json, rf)
             if agy_conv_conflict:
-                with lf.open("a", encoding="utf-8") as lfh:
-                    lfh.write("review_fanout.py: refusing agy conversation cleanup due to conflicting conversation_id values\n")
+                _best_effort_log(
+                    lf,
+                    "review_fanout.py: refusing agy conversation cleanup due to conflicting conversation_id values\n",
+                )
             elif agy_conv_id:
                 cleanup_agy_conversation(agy_conv_id, lf, retry_active=(rc in (142, 143)))
             if agy_model:
