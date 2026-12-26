@@ -14,6 +14,7 @@ FANOUT="$HERE/../scripts/review_fanout.py"
 # and any ambient exported settings in the caller's shell.
 clean_env() {
   unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GH_HOST GH_REPO ADVERSARIAL \
+    ANTIGRAVITY_CONVERSATION_ID \
     MEMBERS RUN_MODE REVIEW_TIMEOUT \
     CLAUDE_MODEL CLAUDE_EFFORT CODEX_MODEL CODEX_EFFORT \
     COPILOT_MODEL COPILOT_AUTO_TIER COPILOT_EFFORT \
@@ -895,6 +896,83 @@ if printf '%s' "$sym_sess_err" | grep -q "refusing symlinked session path" && pr
   echo "ok    review_fanout.py refuses symlinked session and session subpaths before listing"
 else
   echo "FAIL  symlinked session or subpath should be refused: sess='$sym_sess_err' sub='$sym_sub_err'"; fails=$((fails + 1))
+fi
+
+# Antigravity stream-json parsing & safe single-UUID conversation cleanup (normal, timeout, non-UUID rejection, lead self-exclusion).
+AGYCBIN="$TMP/agycbin"; mkdir -p "$AGYCBIN"
+cat > "$AGYCBIN/agy" <<'EOF'
+#!/usr/bin/env bash
+if [ "${1:-}" = conversations ]; then
+  printf '%s\n' "$*" >> "$AGY_CLEAN_CALLS"
+  printf 'Deleted 1 conversation(s), reclaimed 544.0 KB.\n'
+  exit 0
+fi
+if [ "${AGY_STUB_MODE:-ok}" = timeout ]; then
+  printf '{"event":"init","conversation_id":"%s"}\n' "$AGY_STUB_CID"
+  sleep 10
+  exit 0
+fi
+printf '{"event":"init","conversation_id":"%s"}\n' "$AGY_STUB_CID"
+printf '{"event":"step_update","step_update":{"conversation_id":"11111111-1111-4111-8111-111111111111","state":"DONE"}}\n'
+printf '{"event":"result","result":{"conversation_id":"%s","status":"SUCCESS","response":"Verdict: APPROVE","denied_actions":[{"action":"write_file(x)"}]}}\n' "$AGY_STUB_CID"
+EOF
+chmod +x "$AGYCBIN/agy"
+
+AGY_CLEAN_OK="$TMP/agy-clean-ok.log"; : > "$AGY_CLEAN_OK"
+SESS_AGC1="$TMP/sess-agc1"; (umask 077 && mkdir -p "$SESS_AGC1/prompts")
+printf 'MODE=uncommitted\nCODEX_NATIVE=0\n' > "$SESS_AGC1/target.env"
+printf 'PROMPT' > "$SESS_AGC1/prompts/antigravity.md"
+CID1="9ab7bf6e-3e92-471e-bdef-e47b4ff17e7f"
+( clean_env && cd "$TMP" && PATH="$AGYCBIN:$PATH" \
+    COUNCIL_AGY_MODEL=gemini-4-carbon COUNCIL_AGY_EFFORT=high COUNCIL_REVIEW_TIMEOUT=30 \
+    AGY_CLEAN_CALLS="$AGY_CLEAN_OK" AGY_STUB_CID="$CID1" \
+    "$PY" -B "$FANOUT" "$SESS_AGC1" antigravity >/dev/null 2>&1 )
+if [ "$(cat "$SESS_AGC1/replies/antigravity.md" 2>/dev/null)" = "Verdict: APPROVE" ] \
+   && grep -qF -- '; denied:write_file(x)' "$SESS_AGC1/status.md" 2>/dev/null \
+   && [ "$(cat "$AGY_CLEAN_OK" 2>/dev/null)" = "conversations clean --yes $CID1" ]; then
+  echo "ok    review_fanout.py parses agy stream-json and cleans exact spawned conversation UUID"
+else
+  echo "FAIL  agy stream-json cleanup: reply='$(cat "$SESS_AGC1/replies/antigravity.md" 2>/dev/null)' status='$(cat "$SESS_AGC1/status.md" 2>/dev/null)' clean='$(cat "$AGY_CLEAN_OK" 2>/dev/null)'"; fails=$((fails + 1))
+fi
+
+AGY_CLEAN_TO="$TMP/agy-clean-to.log"; : > "$AGY_CLEAN_TO"
+SESS_AGC2="$TMP/sess-agc2"; (umask 077 && mkdir -p "$SESS_AGC2/prompts")
+printf 'MODE=uncommitted\nCODEX_NATIVE=0\n' > "$SESS_AGC2/target.env"
+printf 'PROMPT' > "$SESS_AGC2/prompts/antigravity.md"
+CID2="8b9f1417-87ab-4d97-acc6-25fb45551056"
+( clean_env && cd "$TMP" && PATH="$AGYCBIN:$PATH" \
+    COUNCIL_AGY_MODEL=gemini-4-carbon COUNCIL_AGY_EFFORT=high COUNCIL_REVIEW_TIMEOUT=1 \
+    AGY_CLEAN_CALLS="$AGY_CLEAN_TO" AGY_STUB_MODE=timeout AGY_STUB_CID="$CID2" \
+    "$PY" -B "$FANOUT" "$SESS_AGC2" antigravity >/dev/null 2>&1 ) || true
+if grep -qF -- "timeout after 1s" "$SESS_AGC2/status.md" 2>/dev/null \
+   && [ "$(cat "$AGY_CLEAN_TO" 2>/dev/null)" = "conversations clean --yes $CID2" ]; then
+  echo "ok    review_fanout.py cleans agy conversation from init event even after timeout"
+else
+  echo "FAIL  agy timeout cleanup: status='$(cat "$SESS_AGC2/status.md" 2>/dev/null)' clean='$(cat "$AGY_CLEAN_TO" 2>/dev/null)'"; fails=$((fails + 1))
+fi
+
+AGY_CLEAN_GUARD="$TMP/agy-clean-guard.log"; : > "$AGY_CLEAN_GUARD"
+SESS_AGC3="$TMP/sess-agc3"; (umask 077 && mkdir -p "$SESS_AGC3/prompts")
+printf 'MODE=uncommitted\nCODEX_NATIVE=0\n' > "$SESS_AGC3/target.env"
+printf 'PROMPT' > "$SESS_AGC3/prompts/antigravity.md"
+( clean_env && cd "$TMP" && PATH="$AGYCBIN:$PATH" \
+    COUNCIL_AGY_MODEL=gemini-4-carbon COUNCIL_AGY_EFFORT=high COUNCIL_REVIEW_TIMEOUT=30 \
+    AGY_CLEAN_CALLS="$AGY_CLEAN_GUARD" AGY_STUB_CID="9ab7bf6e" \
+    "$PY" -B "$FANOUT" "$SESS_AGC3" antigravity >/dev/null 2>&1 )
+( clean_env && cd "$TMP" && PATH="$AGYCBIN:$PATH" \
+    COUNCIL_AGY_MODEL=gemini-4-carbon COUNCIL_AGY_EFFORT=high COUNCIL_REVIEW_TIMEOUT=30 \
+    AGY_CLEAN_CALLS="$AGY_CLEAN_GUARD" AGY_STUB_CID="--older-than" \
+    "$PY" -B "$FANOUT" "$SESS_AGC3" antigravity >/dev/null 2>&1 )
+( clean_env && cd "$TMP" && PATH="$AGYCBIN:$PATH" \
+    COUNCIL_AGY_MODEL=gemini-4-carbon COUNCIL_AGY_EFFORT=high COUNCIL_REVIEW_TIMEOUT=30 \
+    ANTIGRAVITY_CONVERSATION_ID="9AB7BF6E-3E92-471E-BDEF-E47B4FF17E7F" \
+    AGY_CLEAN_CALLS="$AGY_CLEAN_GUARD" AGY_STUB_CID="$CID1" \
+    "$PY" -B "$FANOUT" "$SESS_AGC3" antigravity >/dev/null 2>&1 )
+if [ ! -s "$AGY_CLEAN_GUARD" ] \
+   && grep -qF -- "refusing to clean conversation matching ANTIGRAVITY_CONVERSATION_ID" "$SESS_AGC3/logs/antigravity.log" 2>/dev/null; then
+  echo "ok    review_fanout.py refuses non-UUID prefixes, flags, and lead ANTIGRAVITY_CONVERSATION_ID during agy cleanup"
+else
+  echo "FAIL  agy cleanup guards: calls='$(cat "$AGY_CLEAN_GUARD" 2>/dev/null)' log='$(cat "$SESS_AGC3/logs/antigravity.log" 2>/dev/null)'"; fails=$((fails + 1))
 fi
 
 RC_BODY_BYTES=$(awk 'NR==1 && /^---$/{f=1;next} f && /^---$/{f=0;next} !f' "$HERE/../SKILL.md" | wc -c | tr -d ' ')
