@@ -31,6 +31,7 @@ USAGE = "usage: review_fanout.py [--adversarial] <session-dir> <member>..."
 SUSPICIOUS_BASE_RE = re.compile(r"[\$`;|&<>()]")
 MEMBER_NAME_RE = re.compile(r"^[a-z0-9_-]+$")
 UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+DELETED_COUNT_RE = re.compile(r"\bDeleted\s+[1-9][0-9]*\b")
 # Deny beats allow in every member CLI, so there is no template exception:
 # `.env.*` also blocks `.env.example` (and SKILL.md redacts `.env*` diff hunks, so template changes are excluded from review).
 SECRET_FILE_PATTERNS = (
@@ -213,27 +214,31 @@ def _valid_uuid(raw: object) -> str:
     return val if UUID_RE.fullmatch(val) else ""
 
 
-def parse_agy_reply(json_path: Path, reply_path: Path) -> tuple[str, str]:
+def parse_agy_reply(json_path: Path, reply_path: Path) -> tuple[str, str, bool]:
     """Parse agy --output-format stream-json (NDJSON) or legacy single-object json.
 
-    Returns (status_string, validated_conversation_uuid_or_empty).
+    Returns (status_string, validated_conversation_uuid_or_empty, had_conflicting_uuids).
+    Cleanup UUIDs are extracted strictly from stream-json `init`/`result` events.
     """
     raw_text = json_path.read_text(encoding="utf-8", errors="replace")
     result_obj: dict[str, object] | None = None
-    conv_id = ""
+    seen_cids: list[str] = []
+    seen_lower: set[str] = set()
+
+    def _record_cid(raw: object) -> None:
+        cand = _valid_uuid(raw)
+        if cand and cand.lower() not in seen_lower:
+            seen_lower.add(cand.lower())
+            seen_cids.append(cand)
 
     def _consume_event(ev: dict[str, object]) -> None:
-        nonlocal result_obj, conv_id
+        nonlocal result_obj
         ev_name = ev.get("event")
         if ev_name == "init":
-            cand = _valid_uuid(ev.get("conversation_id"))
-            if cand and not conv_id:
-                conv_id = cand
+            _record_cid(ev.get("conversation_id"))
         elif ev_name == "result" and isinstance(ev.get("result"), dict):
             result_obj = ev["result"]
-            res_cid = _valid_uuid(result_obj.get("conversation_id"))
-            if res_cid:
-                conv_id = res_cid
+            _record_cid(result_obj.get("conversation_id"))
 
     whole_parsed = False
     try:
@@ -245,12 +250,11 @@ def parse_agy_reply(json_path: Path, reply_path: Path) -> tuple[str, str]:
     if whole_parsed:
         if not isinstance(whole, dict):
             reply_path.write_text("", encoding="utf-8")
-            return "unparsed-json (see log)", ""
+            return "unparsed-json (see log)", "", False
         if "event" in whole:
             _consume_event(whole)
         else:
             result_obj = whole
-            conv_id = _valid_uuid(whole.get("conversation_id"))
     else:
         for line in raw_text.split("\n"):
             line = line.strip()
@@ -263,9 +267,12 @@ def parse_agy_reply(json_path: Path, reply_path: Path) -> tuple[str, str]:
             if isinstance(ev, dict):
                 _consume_event(ev)
 
+    conflict = len(seen_cids) > 1
+    conv_id = seen_cids[0] if len(seen_cids) == 1 else ""
+
     if result_obj is None:
         reply_path.write_text("", encoding="utf-8")
-        return "unparsed-json (see log)", conv_id
+        return "unparsed-json (see log)", conv_id, conflict
 
     resp = result_obj.get("response")
     reply_path.write_text(resp if isinstance(resp, str) else "", encoding="utf-8")
@@ -280,7 +287,7 @@ def parse_agy_reply(json_path: Path, reply_path: Path) -> tuple[str, str]:
     status = str(result_obj.get("status") or "?")
     if denied:
         status += " denied:" + ",".join(denied)
-    return status, conv_id
+    return status, conv_id, conflict
 
 
 def cleanup_agy_conversation(conv_id: str, log_path: Path, retry_active: bool = False) -> None:
@@ -294,10 +301,21 @@ def cleanup_agy_conversation(conv_id: str, log_path: Path, retry_active: bool = 
             lfh.write(f"review_fanout.py: refusing to clean conversation matching ANTIGRAVITY_CONVERSATION_ID ({cid})\n")
         return
 
+    deadline = time.monotonic() + 10.0
     attempts = 2 if retry_active else 1
     for attempt in range(attempts):
         if attempt > 0:
-            time.sleep(0.5)
+            rem_before = deadline - time.monotonic()
+            if rem_before <= 0.1:
+                with log_path.open("a", encoding="utf-8") as lfh:
+                    lfh.write(f"review_fanout.py: agy conversation cleanup timed out before retry for {cid}\n")
+                return
+            time.sleep(min(0.5, rem_before / 2.0))
+        rem = deadline - time.monotonic()
+        if rem <= 0:
+            with log_path.open("a", encoding="utf-8") as lfh:
+                lfh.write(f"review_fanout.py: agy conversation cleanup timed out for {cid}\n")
+            return
         proc: subprocess.Popen[bytes] | None = None
         try:
             proc = subprocess.Popen(
@@ -307,7 +325,7 @@ def cleanup_agy_conversation(conv_id: str, log_path: Path, retry_active: bool = 
                 stderr=subprocess.PIPE,
                 start_new_session=True,
             )
-            out_b, err_b = proc.communicate(timeout=10)
+            out_b, err_b = proc.communicate(timeout=rem)
         except subprocess.TimeoutExpired:
             if proc is not None:
                 try:
@@ -338,15 +356,21 @@ def cleanup_agy_conversation(conv_id: str, log_path: Path, retry_active: bool = 
         out_txt = out_b.decode("utf-8", errors="replace").strip()
         err_txt = err_b.decode("utf-8", errors="replace").strip()
         combined = " | ".join(part for part in (out_txt, err_txt) if part)
-        if proc.returncode == 0 and ("Deleted " in out_txt or attempt + 1 >= attempts):
+        if proc.returncode == 0 and DELETED_COUNT_RE.search(out_txt):
             with log_path.open("a", encoding="utf-8") as lfh:
-                lfh.write(f"review_fanout.py: cleaned agy conversation {cid}: {combined or 'ok'}\n")
+                lfh.write(f"review_fanout.py: cleaned agy conversation {cid}: {combined}\n")
             return
         if attempt + 1 >= attempts:
             with log_path.open("a", encoding="utf-8") as lfh:
-                lfh.write(
-                    f"review_fanout.py: agy conversation cleanup exited {proc.returncode} for {cid}: {combined}\n"
-                )
+                if proc.returncode == 0:
+                    lfh.write(
+                        f"review_fanout.py: agy conversation cleanup unconfirmed (0 deleted) for {cid}: "
+                        f"{combined or 'no output'}\n"
+                    )
+                else:
+                    lfh.write(
+                        f"review_fanout.py: agy conversation cleanup exited {proc.returncode} for {cid}: {combined}\n"
+                    )
 
 
 def agy_pick(avail_text: str, effort: str, families: list[str]) -> str | None:
@@ -796,6 +820,7 @@ def main(argv: list[str]) -> int:
         agy_eff = agy_effort_cfg
         agy_how = "pinned"
         agy_go = 0
+        agy_launched = False
 
         if m == "codex":
             if codex_native:
@@ -893,6 +918,7 @@ def main(argv: list[str]) -> int:
 
         elif m == "antigravity":
             lf.write_text("", encoding="utf-8")
+            lf_json.write_text("", encoding="utf-8")
             rem = timeout_sec
             agy_model = agy_model_cfg
             agy_how = "pinned"
@@ -979,6 +1005,7 @@ def main(argv: list[str]) -> int:
                         "--add-dir",
                         str(session),
                     ]
+                    agy_launched = True
                     rc, _ = runner.run(cmd, max(rem, 1), stdout_path=lf_json, stderr_path=lf, append_stderr=True)
         else:
             lf.write_text(f"review_fanout.py: unknown member '{m}'\n", encoding="utf-8")
@@ -1001,9 +1028,13 @@ def main(argv: list[str]) -> int:
                 model = parse_copilot_reply(lf_json, rf, problem_path, lf)
         elif m == "antigravity":
             agy_conv_id = ""
-            if lf_json.is_file() and lf_json.stat().st_size > 0:
-                agy_status, agy_conv_id = parse_agy_reply(lf_json, rf)
-            if agy_conv_id:
+            agy_conv_conflict = False
+            if agy_launched and lf_json.is_file() and lf_json.stat().st_size > 0:
+                agy_status, agy_conv_id, agy_conv_conflict = parse_agy_reply(lf_json, rf)
+            if agy_conv_conflict:
+                with lf.open("a", encoding="utf-8") as lfh:
+                    lfh.write("review_fanout.py: refusing agy conversation cleanup due to conflicting conversation_id values\n")
+            elif agy_conv_id:
                 cleanup_agy_conversation(agy_conv_id, lf, retry_active=(rc in (142, 143)))
             if agy_model:
                 model = f"{agy_model}/{agy_eff} ({agy_how})"
